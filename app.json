@@ -30,6 +30,12 @@
       "expo-font",
       "expo-asset",
       "@react-native-google-signin/google-signin"
-    ]
+    ],
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "af283f55-fd14-48b1-b3a7-e106717d88b2"
+      }
+    }
   }
 }
