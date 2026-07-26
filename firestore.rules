@@ -1,0 +1,27 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Server-only. The Admin SDK inside Cloud Functions bypasses these rules
+    // entirely, so this line's only job is to make sure no client — signed
+    // in or not — can ever read or write an OTP record directly. Without
+    // this, someone could hand-craft a Firestore write to forge a "verified"
+    // code for any email without ever receiving it.
+    match /otpRequests/{email} {
+      allow read, write: if false;
+    }
+
+    // Every user's students/attendance live under their own uid. Only that
+    // exact authenticated session may touch it — nobody can read or write
+    // another user's data, even other signed-in users.
+    match /users/{userId}/{document=**} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Deny everything else by default.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

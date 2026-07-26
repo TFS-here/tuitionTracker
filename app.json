@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "Tuition Tracker",
+    "slug": "tuition-tracker",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "tuition-tracker",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "splash": {
+      "backgroundColor": "#0A0A0F"
+    },
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.tuitiontracker.app"
+    },
+    "android": {
+      "adaptiveIcon": {
+        "backgroundColor": "#0A0A0F"
+      },
+      "package": "com.tuitiontracker.app"
+    },
+    "web": {
+      "bundler": "metro",
+      "output": "single",
+      "favicon": "./assets/favicon.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-font",
+      "expo-asset",
+      "@react-native-google-signin/google-signin"
+    ]
+  }
+}
