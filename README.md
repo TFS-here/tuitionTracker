@@ -10,16 +10,17 @@ A mobile app for private tutors to manage students, track attendance, and monito
 - **Email & Password Auth** — Standard sign up and sign in with email + password
 - **Forgot Password** — Firebase sends a secure reset link to the user's email inbox
 - **Auto Data Sync** — Local data is automatically uploaded to the cloud the first time you log in
-- **Student Management** — Add, edit, search, and filter students and groups (`All` / `Pending dues`), grouped into `Active` and `Paused` spaced cards with serif avatars, payment status, highlighted today's schedule, and recent 5-class attendance dot strips
+- **Student Management** — Add, edit, search, and filter students and groups (`All` / `Pending dues`), grouped into `Active` and `Paused` spaced cards with serif avatars, payment status, highlighted today's schedule, and recent 5-class attendance dot strips; groups also include interactive **Attendance sheet** (member × date matrix) and **Payment sheet** (`This month` / `6 months` matrix + `Mark all paid`) modals
 - **Attendance Tracking** — Calendar-based attendance with 4-state status cycling (`taught`, `studentCancelled`, `teacherCancelled`, `mutualSkipped`)
 - **Earnings Dashboard** — Real-time monthly earnings with per-class and flat-monthly billing models
 - **Payment Tracking** — Mark individual students and group members as paid/pending per month with immutable financial snapshots
 - **Monthly, Yearly & Lifetime PDF Reports** — Clean letterhead PDF reports with calendar grids, tabular numerals, zebra-striped breakdowns, and distinct status colors, ready to share via WhatsApp, email, or any other app
-- **Viewer Portal & Objections** — Share read-only attendance, payment, and report access for both individual students and groups with verified viewer emails, with live objection threads
-- **Profile & Settings** — Editable display name, phone number, and currency symbol — persisted in both Firestore and AsyncStorage for instant offline access
+- **Viewer Portal & Objections** — Share read-only attendance, payment, and report access for both individual students and groups with verified viewer emails, complete with a redesigned Student Dashboard (attendance rate hero, 4-color status mix, interactive 6-month attendance chart, 5-dot teacher cards, group payment status, and live objection threads)
+- **Settings, Sync Status & Data Export** — Bottom-sheet editors for display name, phone, and currency (with codes + custom symbol), uid-scoped profile cache via a single `SettingsContext` listener, email verification badge, calm human-language sync status, JSON data export, and app version footer
 - **Offline-First UX & Deterministic Sync Queue** — Attendance and payment edits save optimistically via a persistent AsyncStorage queue with idempotent doc IDs, last-write-wins coalescing, exponential backoff retries, AppState resume flushing, and a quiet dashboard sync banner when changes wait or fail
 - **Natural-Language Quick Log (Optional AI Proxy)** — Confirm-before-write sheet that parses English, Banglish, or Bengali tutor notes via a Cloudflare Worker Gemini proxy (`responseSchema` JSON, Firebase JWT verification, rate limiting), validates every suggestion deterministically against the real roster, and routes confirmed changes through the offline mutation queue
 - **Warm Evening Study Desk UI** — Warm espresso-charcoal surfaces, chalkboard sage-emerald accent, subtle brass highlights, `Newsreader` editorial display titles, `IBM Plex Mono` ledger figures, and `Inter` UI typography
+- **Interactive Onboarding Tutorial** — Scroll-linked "Interactive Desk Cards" walkthrough tailored separately for Teachers (including a live tappable 5-day attendance billing demo, group sheets, and read-only parent portal) and Students/Viewers (read-only access pass, shared sections, and anchored thread preview)
 - **Monthly Ledger & 6-Month Earnings Chart** — Real-time Collected vs Pending split bar, 3-column ruled register strip, interactive 6-month earnings bar chart, and recent 5-class attendance dot strips across student/group lists
 
 ## Tech Stack
@@ -52,10 +53,13 @@ tuition-tracker/
 │   └── tutorial.tsx        # Role-specific onboarding slides
 ├── components/
 │   ├── dashboard/          # Dashboard, EarningsChart, TodayClasses
+│   ├── groups/             # GroupAttendanceSheet (matrix), GroupPaymentSheet (month & 6m matrix)
 │   ├── objections/         # ObjectionSheet
 │   ├── quicklog/           # QuickLogSheet (confirm-before-write natural-language entry)
 │   ├── students/           # StudentListItem
-│   └── ui/                 # Screen, Header, SectionHeader, Card, ListRow, Button, Input, Badge, SplitBar, AttendanceStrip, SyncStatusBanner, SegmentedControl, Sheet, EmptyState, Avatar, TimeWheelSheet
+│   ├── tutorial/           # Interactive Desk Card onboarding slides & visuals
+│   ├── ui/                 # Screen, Header, SectionHeader, Card, ListRow, Button, Input, Badge, SplitBar, AttendanceStrip, SyncStatusBanner, SegmentedControl, Sheet, EmptyState, Avatar, TimeWheelSheet
+│   └── viewer/             # ViewerAttendanceChart (6-month stacked bar chart)
 ├── config/
 │   └── firebase.ts         # Firebase app initialization
 ├── constants/
@@ -81,21 +85,24 @@ tuition-tracker/
 │   ├── queueStorage.ts     # Resilient AsyncStorage persistence for queued mutations
 │   ├── types.ts            # Discriminated union mutation & sync status types
 │   └── useOfflineMutationQueue.ts # Single-flight flush hook with AppState resume & retry timer
-├── tests/                  # Vitest unit tests (earnings, ledger, date, tuitionDomain, syncQueue, quickLog) & rules/ suite
+├── tests/                  # Vitest unit tests (earnings, ledger, date, tuitionDomain, syncQueue, quickLog, backup, groupSheets, viewerSummary) & rules/ suite
 │   └── rules/              # Real Firestore security rules tests (@firebase/rules-unit-testing)
 ├── types/
 │   └── index.ts            # Domain models & snapshot types
 ├── utils/
 │   ├── attendance.ts       # Status cycling logic & distinct 4-state colors
+│   ├── backup.ts           # Versioned JSON backup payload & Expo Go-safe file sharing
 │   ├── date.ts             # Local date/time key helpers
 │   ├── earnings.ts         # Monthly/yearly/lifetime earnings computation
 │   ├── format.ts           # Display formatting
+│   ├── groupSheets.ts      # Pure group attendance & multi-month payment matrix helpers
 │   ├── ledger.ts           # Shared monthly collected/pending rollups & Firestore `in` query chunking
 │   ├── objections.ts       # Objection target formatting & grant student ID extraction
 │   ├── quickLog.ts         # Pure Quick Log roster serialization & deterministic response validator
 │   ├── report.ts           # Clean HTML-to-PDF generation & sharing
 │   ├── tuitionDomain.ts    # Pure validation, payment snapshot builder, stats & demo helpers
-│   └── tutorial.ts         # Onboarding completion flags
+│   ├── tutorial.ts         # Onboarding completion flags
+│   └── viewerSummary.ts    # Pure viewer attendance rollups, 6m series & payment state helpers
 └── workers/
     └── quick-log/          # Free-tier Cloudflare Worker Gemini proxy + 15-case eval suite
 ```
@@ -242,7 +249,7 @@ flowchart TB
 
 ```bash
 npm run typecheck   # Strict TypeScript check (tsc --noEmit)
-npm test            # Run Vitest unit tests (earnings, ledger, date, tuitionDomain, syncQueue, quickLog)
+npm test            # Run Vitest unit tests (earnings, ledger, date, tuitionDomain, syncQueue, quickLog, backup, groupSheets, viewerSummary)
 npm run test:watch  # Watch mode during development
 npm run test:rules  # Run Firestore security rules tests against the local emulator
 ```

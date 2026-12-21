@@ -43,7 +43,7 @@ export async function parseQuickLogEntry(params: {
   if (!endpoint) {
     throw new QuickLogError(
       'unconfigured',
-      'Quick Log proxy is not configured yet. Deploy workers/quick-log and set EXPO_PUBLIC_QUICK_LOG_API_URL in .env.'
+      "Quick log isn't available right now. You can still log classes and payments directly."
     );
   }
 

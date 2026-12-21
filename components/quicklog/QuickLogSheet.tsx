@@ -191,9 +191,8 @@ export default function QuickLogSheet({ visible, onClose }: QuickLogSheetProps) 
         <View style={styles.noticeBox}>
           <Ionicons name="information-circle-outline" size={16} color={Colors.brass} />
           <Text style={styles.noticeText}>
-            Connect your Cloudflare Worker proxy by setting{' '}
-            <Text style={styles.monoInline}>EXPO_PUBLIC_QUICK_LOG_API_URL</Text> in{' '}
-            <Text style={styles.monoInline}>.env</Text>. Manual logging works offline anytime.
+            Quick log isn&apos;t available right now. You can still log classes and payments
+            directly.
           </Text>
         </View>
       ) : !user ? (
@@ -372,10 +371,6 @@ const styles = StyleSheet.create({
     ...Typography.caption,
     color: Colors.textPrimary,
     flex: 1,
-  },
-  monoInline: {
-    fontFamily: Fonts.mono,
-    fontSize: 12,
   },
   inputWrap: {
     marginBottom: Spacing.sm,

@@ -85,12 +85,12 @@ export default function TabsLayout() {
       <Tabs.Screen
         name="profile"
         options={{
-          title: 'Profile',
+          title: 'Settings',
           tabBarIcon: ({ color, focused }) => (
             <TabIcon
               focused={focused}
-              activeName="person"
-              inactiveName="person-outline"
+              activeName="settings"
+              inactiveName="settings-outline"
               color={color}
             />
           ),

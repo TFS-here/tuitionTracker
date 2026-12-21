@@ -4,6 +4,7 @@ import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { collection, doc, getDoc, onSnapshot, query, where } from 'firebase/firestore';
 import {
+  AttendanceStrip,
   Avatar,
   Badge,
   Card,
@@ -13,8 +14,11 @@ import {
   Screen,
   SectionHeader,
   SegmentedControl,
+  Sheet,
+  SplitBar,
   StatusDot,
 } from '../../components/ui';
+import ViewerAttendanceChart from '../../components/viewer/ViewerAttendanceChart';
 import { db } from '../../config/firebase';
 import { useViewer } from '../../context/ViewerContext';
 import { useAuth } from '../../context/AuthContext';
@@ -23,19 +27,23 @@ import { useRole } from '../../context/RoleContext';
 import { AttendanceRecord, PaymentRecord, Student, StudentGroup, ViewerGrant } from '../../types';
 import { normalizeAttendanceRecord, STATUS_META } from '../../utils/attendance';
 import { toMonthKey } from '../../utils/date';
+import { chunkArray } from '../../utils/ledger';
+import { getGrantStudentIds } from '../../utils/objections';
+import {
+  buildViewerMonthlySeries,
+  getRecentStatuses,
+  isGrantPaidForMonth,
+  resolveOverallPaymentStatus,
+  summarizeAttendanceStatuses,
+  ViewerAttendanceItem,
+} from '../../utils/viewerSummary';
 import { Colors, Fonts, Radius, Spacing, Typography } from '../../constants/theme';
-
-interface SharedActivityItem {
-  id: string;
-  date: string;
-  status: AttendanceRecord['status'];
-}
 
 interface SharedSnapshot {
   subject: string | null;
   color: string | null;
   isGroup: boolean;
-  attendance: SharedActivityItem[];
+  attendance: ViewerAttendanceItem[];
   payments: PaymentRecord[];
   loading: boolean;
 }
@@ -70,10 +78,12 @@ export default function StudentDashboard() {
   const { objections, unreadCount } = useObjections();
 
   const [tab, setTab] = useState<PortalTab>('overview');
+  const [menuOpen, setMenuOpen] = useState(false);
   const [records, setRecords] = useState<Record<string, SharedSnapshot>>({});
 
-  const currentMonthKey = toMonthKey(new Date());
-  const currentMonthLabel = new Date().toLocaleDateString('en-US', {
+  const now = new Date();
+  const currentMonthKey = toMonthKey(now);
+  const currentMonthLabel = now.toLocaleDateString('en-US', {
     month: 'long',
     year: 'numeric',
   });
@@ -140,6 +150,34 @@ export default function StudentDashboard() {
               (error) => console.warn('[viewer dashboard] group attendance listener failed', error)
             )
           );
+        }
+
+        if (grant.sections.payments) {
+          const memberIds = getGrantStudentIds(grant);
+          if (memberIds.length > 0) {
+            const byChunk = new Map<number, PaymentRecord[]>();
+            chunkArray(memberIds, 30).forEach((chunk, chunkIndex) => {
+              cleanups.push(
+                onSnapshot(
+                  query(
+                    collection(db, 'users', grant.tutorUid, 'payments'),
+                    where('studentId', 'in', chunk)
+                  ),
+                  (snapshot) => {
+                    byChunk.set(
+                      chunkIndex,
+                      snapshot.docs.map(
+                        (item) => ({ id: item.id, ...item.data() }) as PaymentRecord
+                      )
+                    );
+                    update({ payments: Array.from(byChunk.values()).flat() });
+                  },
+                  (error) =>
+                    console.warn('[viewer dashboard] group payment listener failed', error)
+                )
+              );
+            });
+          }
         }
       } else if (grant.studentId) {
         getDoc(doc(db, 'users', grant.tutorUid, 'students', grant.studentId))
@@ -208,6 +246,43 @@ export default function StudentDashboard() {
     return () => cleanups.forEach((cleanup) => cleanup());
   }, [grants]);
 
+  const allAttendance = useMemo(
+    () =>
+      Object.values(records).flatMap((record) => record.attendance),
+    [records]
+  );
+
+  const monthSummary = useMemo(
+    () =>
+      summarizeAttendanceStatuses(
+        allAttendance.filter((item) => item.date.startsWith(currentMonthKey))
+      ),
+    [allAttendance, currentMonthKey]
+  );
+
+  const monthlySeries = useMemo(
+    () => buildViewerMonthlySeries(allAttendance, now, 6),
+    [allAttendance, currentMonthKey]
+  );
+
+  const paymentStatesByTutor = useMemo(() => {
+    const map: Record<string, 'hidden' | 'paid' | 'pending'> = {};
+    grants.forEach((grant) => {
+      map[grant.tutorUid] = isGrantPaidForMonth({
+        paymentsShared: grant.sections.payments,
+        payments: records[grant.tutorUid]?.payments ?? [],
+        monthKey: currentMonthKey,
+        studentIds: getGrantStudentIds(grant),
+      });
+    });
+    return map;
+  }, [grants, records, currentMonthKey]);
+
+  const overallPaymentState = useMemo(
+    () => resolveOverallPaymentStatus(Object.values(paymentStatesByTutor)),
+    [paymentStatesByTutor]
+  );
+
   const activity = useMemo(
     () =>
       grants
@@ -216,27 +291,13 @@ export default function StudentDashboard() {
             ...record,
             tutorUid: grant.tutorUid,
             tutorName: grant.tutorName,
+            recordName: grant.groupId ? grant.groupName ?? 'Group' : grant.studentName,
           }))
         )
         .sort((a, b) => b.date.localeCompare(a.date))
-        .slice(0, 6),
+        .slice(0, 5),
     [grants, records]
   );
-
-  const thisMonthRecords = useMemo(
-    () =>
-      Object.values(records)
-        .flatMap((record) => record.attendance)
-        .filter((record) => record.date.startsWith(currentMonthKey)),
-    [records, currentMonthKey]
-  );
-
-  const taughtCount = thisMonthRecords.filter((record) => record.status === 'taught').length;
-  const studentCancelledCount = thisMonthRecords.filter(
-    (record) => record.status === 'studentCancelled'
-  ).length;
-  const missedCount =
-    thisMonthRecords.length - taughtCount - studentCancelledCount;
 
   const firstName =
     grants[0]?.studentName?.split(/\s+/)[0] ||
@@ -244,42 +305,35 @@ export default function StudentDashboard() {
     user?.displayName?.split(/\s+/)[0] ||
     'Student';
 
+  const paymentLabel =
+    overallPaymentState === 'paid'
+      ? 'Paid'
+      : overallPaymentState === 'pending'
+        ? 'Pending'
+        : '—';
+  const paymentColor =
+    overallPaymentState === 'paid'
+      ? Colors.statusTaught
+      : overallPaymentState === 'pending'
+        ? Colors.brass
+        : Colors.textTertiary;
+
   return (
     <Screen scroll safeBottom bottomPadding={Spacing.xxl}>
       <Header
-        title="Student portal"
-        subtitle={firstName}
+        title={`Hi, ${firstName}`}
+        subtitle={`${currentMonthLabel} · Student portal`}
         serif
         rightAction={
-          <View style={styles.headerActions}>
-            <Pressable
-              onPress={() => router.push({ pathname: '/tutorial', params: { role: 'student' } })}
-              accessibilityRole="button"
-              accessibilityLabel="View tutorial"
-              style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed]}
-            >
-              <Ionicons name="help-circle-outline" size={18} color={Colors.textSecondary} />
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                clearRole();
-                router.replace('/role-select');
-              }}
-              accessibilityRole="button"
-              accessibilityLabel="Switch role"
-              style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed]}
-            >
-              <Ionicons name="swap-horizontal-outline" size={18} color={Colors.textSecondary} />
-            </Pressable>
-            <Pressable
-              onPress={signOut}
-              accessibilityRole="button"
-              accessibilityLabel="Sign out"
-              style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed]}
-            >
-              <Ionicons name="log-out-outline" size={18} color={Colors.textSecondary} />
-            </Pressable>
-          </View>
+          <Pressable
+            onPress={() => setMenuOpen(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Open portal menu"
+            hitSlop={6}
+            style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed]}
+          >
+            <Ionicons name="ellipsis-horizontal" size={20} color={Colors.textPrimary} />
+          </Pressable>
         }
       />
 
@@ -293,7 +347,7 @@ export default function StudentDashboard() {
       {loading ? (
         <View style={styles.loadingBox}>
           <ActivityIndicator size="small" color={Colors.textTertiary} />
-          <Text style={styles.loadingText}>Loading shared activity…</Text>
+          <Text style={styles.loadingText}>Opening your portal…</Text>
         </View>
       ) : grants.length === 0 ? (
         <Card padded={false}>
@@ -305,33 +359,104 @@ export default function StudentDashboard() {
         </Card>
       ) : tab === 'overview' ? (
         <>
-          <Card elevated accentColor={Colors.primary} style={styles.summaryCard}>
-            <View style={styles.summaryHead}>
-              <Text style={styles.summaryLabel}>Recorded classes</Text>
-              <Text style={styles.summaryMonth}>{currentMonthLabel}</Text>
-            </View>
-            <Text style={styles.summaryValue}>{thisMonthRecords.length}</Text>
-            <View style={styles.summaryStats}>
-              <View style={styles.summaryStat}>
-                <Text style={[styles.statValue, { color: Colors.statusTaught }]}>{taughtCount}</Text>
-                <Text style={styles.statLabel}>Taught</Text>
-              </View>
-              <View style={styles.summaryStat}>
-                <Text style={[styles.statValue, { color: Colors.statusMutualSkipped }]}>
-                  {missedCount}
+          {/* Hero Moment — Monthly Attendance & Payment Register */}
+          <Card elevated accentColor={Colors.primary} padded={false} style={styles.heroCard}>
+            <View style={styles.heroTop}>
+              <View style={styles.heroTitleRow}>
+                <Text style={styles.heroLabel}>Attendance rate</Text>
+                <Text style={styles.heroMonth}>
+                  {monthSummary.total} {monthSummary.total === 1 ? 'class' : 'classes'}
                 </Text>
-                <Text style={styles.statLabel}>Cancelled / skipped</Text>
               </View>
-              <View style={styles.summaryStat}>
-                <Text style={styles.statValue}>{grants.length}</Text>
-                <Text style={styles.statLabel}>Teachers</Text>
+
+              <Text style={styles.heroValue}>
+                {monthSummary.ratePercent !== null ? `${monthSummary.ratePercent}%` : '—'}
+              </Text>
+
+              <View style={styles.splitSection}>
+                <SplitBar
+                  height={7}
+                  segments={[
+                    { value: monthSummary.taught, color: Colors.statusTaught },
+                    { value: monthSummary.studentCancelled, color: Colors.statusStudentCancelled },
+                    { value: monthSummary.teacherCancelled, color: Colors.statusTeacherCancelled },
+                    { value: monthSummary.mutualSkipped, color: Colors.statusMutualSkipped },
+                  ]}
+                />
+                <View style={styles.splitLegend}>
+                  <LegendStat color={Colors.statusTaught} label="Taught" count={monthSummary.taught} />
+                  <LegendStat
+                    color={Colors.statusStudentCancelled}
+                    label="Stu. cancel"
+                    count={monthSummary.studentCancelled}
+                  />
+                  <LegendStat
+                    color={Colors.statusTeacherCancelled}
+                    label="Makeup"
+                    count={monthSummary.teacherCancelled}
+                  />
+                  <LegendStat
+                    color={Colors.statusMutualSkipped}
+                    label="Skipped"
+                    count={monthSummary.mutualSkipped}
+                  />
+                </View>
+              </View>
+            </View>
+
+            <View style={styles.stripRow}>
+              <View style={styles.stripCell}>
+                <Text style={[styles.stripValue, { color: Colors.statusTaught }]}>
+                  {monthSummary.taught}
+                </Text>
+                <Text style={styles.stripLabel}>Taught</Text>
+              </View>
+              <View style={[styles.stripCell, styles.stripBorder]}>
+                <Text
+                  style={[
+                    styles.stripValue,
+                    monthSummary.teacherCancelled > 0 && { color: Colors.statusTeacherCancelled },
+                  ]}
+                >
+                  {monthSummary.teacherCancelled}
+                </Text>
+                <Text style={styles.stripLabel}>Makeup due</Text>
+              </View>
+              <View style={[styles.stripCell, styles.stripBorder]}>
+                <Text style={[styles.stripValue, { color: paymentColor }]}>{paymentLabel}</Text>
+                <Text style={styles.stripLabel}>This month</Text>
               </View>
             </View>
           </Card>
 
+          {unreadCount > 0 ? (
+            <Card padded={false} style={styles.sectionGap}>
+              <ListRow
+                leading={<Ionicons name="chatbubbles-outline" size={20} color={Colors.brass} />}
+                title="Replies from teacher"
+                subtitle={
+                  unreadCount === 1
+                    ? '1 thread has a new update'
+                    : `${unreadCount} threads have new updates`
+                }
+                trailing={
+                  <Badge
+                    label={String(unreadCount)}
+                    color={Colors.brass}
+                    backgroundColor={Colors.brassSurface}
+                  />
+                }
+                showChevron
+                onPress={() => router.push('/objections')}
+              />
+            </Card>
+          ) : null}
+
+          <ViewerAttendanceChart data={monthlySeries} />
+
           <SectionHeader
             title="Your teachers"
-            actionLabel={grants.length > 0 ? 'View all' : undefined}
+            actionLabel={grants.length > 2 ? 'View all' : undefined}
             onActionPress={() => setTab('teachers')}
           />
           <View style={styles.teachersList}>
@@ -341,6 +466,7 @@ export default function StudentDashboard() {
                 grant={grant}
                 snapshot={records[grant.tutorUid]}
                 currentMonthKey={currentMonthKey}
+                paymentState={paymentStatesByTutor[grant.tutorUid] ?? 'hidden'}
                 unread={
                   objections.filter(
                     (item) => item.tutorUid === grant.tutorUid && item.unreadForViewer
@@ -351,17 +477,13 @@ export default function StudentDashboard() {
             ))}
           </View>
 
-          <SectionHeader
-            title="Recent activity"
-            actionLabel={unreadCount ? `${unreadCount} unread` : undefined}
-            onActionPress={unreadCount ? () => router.push('/objections') : undefined}
-          />
+          <SectionHeader title="Recent activity" />
           <Card padded={false} style={styles.sectionGap}>
             {activity.length === 0 ? (
               <EmptyState
                 icon="calendar-outline"
                 title="No recent activity"
-                subtitle="Updates from your teachers will appear here."
+                subtitle="Class updates from your teachers will appear here."
                 style={styles.emptyActivity}
               />
             ) : (
@@ -371,10 +493,14 @@ export default function StudentDashboard() {
                   <ListRow
                     key={`${item.tutorUid}-${item.id}`}
                     leading={<StatusDot color={meta.color} size={8} />}
-                    title={meta.label}
+                    title={item.recordName}
                     subtitle={item.tutorName}
-                    meta={shortDate(item.date)}
-                    showChevron
+                    trailing={
+                      <View style={styles.activityTrailing}>
+                        <Badge label={meta.label} color={meta.color} backgroundColor={meta.dim} />
+                        <Text style={styles.activityDate}>{shortDate(item.date)}</Text>
+                      </View>
+                    }
                     divider={index < activity.length - 1}
                     onPress={() => router.push(`/viewer/${item.tutorUid}`)}
                   />
@@ -387,10 +513,14 @@ export default function StudentDashboard() {
             <ListRow
               leading={<Ionicons name="chatbubbles-outline" size={20} color={Colors.textSecondary} />}
               title="Objections"
-              subtitle="Questions and corrections with your teachers"
+              subtitle="Ask about a class date or payment month"
               trailing={
                 unreadCount > 0 ? (
-                  <Badge label={String(unreadCount)} color={Colors.statusMutualSkipped} />
+                  <Badge
+                    label={String(unreadCount)}
+                    color={Colors.brass}
+                    backgroundColor={Colors.brassSurface}
+                  />
                 ) : undefined
               }
               showChevron
@@ -406,6 +536,7 @@ export default function StudentDashboard() {
               grant={grant}
               snapshot={records[grant.tutorUid]}
               currentMonthKey={currentMonthKey}
+              paymentState={paymentStatesByTutor[grant.tutorUid] ?? 'hidden'}
               unread={
                 objections.filter(
                   (item) => item.tutorUid === grant.tutorUid && item.unreadForViewer
@@ -416,7 +547,68 @@ export default function StudentDashboard() {
           ))}
         </View>
       )}
+
+      {/* Clean Portal Menu Sheet */}
+      <Sheet visible={menuOpen} onClose={() => setMenuOpen(false)}>
+        <Text style={styles.sheetTitle}>Student portal</Text>
+        <Text style={styles.sheetSubtitle}>{user?.email ?? 'Read-only account'}</Text>
+        <Card padded={false} style={styles.sheetMenuCard}>
+          <ListRow
+            leading={<Ionicons name="book-outline" size={18} color={Colors.textSecondary} />}
+            title="View tutorial"
+            subtitle="How your read-only portal works"
+            showChevron
+            divider
+            onPress={() => {
+              setMenuOpen(false);
+              router.push({ pathname: '/tutorial', params: { role: 'student' } });
+            }}
+          />
+          <ListRow
+            leading={
+              <Ionicons name="swap-horizontal-outline" size={18} color={Colors.textSecondary} />
+            }
+            title="Switch role"
+            subtitle="Change between student and teacher view"
+            showChevron
+            divider
+            onPress={() => {
+              setMenuOpen(false);
+              clearRole();
+              router.replace('/role-select');
+            }}
+          />
+          <ListRow
+            leading={
+              <Ionicons name="log-out-outline" size={18} color={Colors.statusTeacherCancelled} />
+            }
+            title="Sign out"
+            onPress={() => {
+              setMenuOpen(false);
+              signOut();
+            }}
+          />
+        </Card>
+      </Sheet>
     </Screen>
+  );
+}
+
+function LegendStat({
+  color,
+  label,
+  count,
+}: {
+  color: string;
+  label: string;
+  count: number;
+}) {
+  return (
+    <View style={styles.legendStat}>
+      <StatusDot color={color} size={6} />
+      <Text style={styles.legendLabel}>{label}</Text>
+      <Text style={styles.legendCount}>{count}</Text>
+    </View>
   );
 }
 
@@ -424,82 +616,82 @@ function TeacherCard({
   grant,
   snapshot,
   currentMonthKey,
+  paymentState,
   unread,
   onPress,
 }: {
   grant: ViewerGrant;
   snapshot?: SharedSnapshot;
   currentMonthKey: string;
+  paymentState: 'hidden' | 'paid' | 'pending';
   unread: number;
   onPress: () => void;
 }) {
   const attendanceList = snapshot?.attendance ?? [];
   const current = attendanceList.filter((record) => record.date.startsWith(currentMonthKey));
   const taught = current.filter((record) => record.status === 'taught').length;
+  const recentDots = getRecentStatuses(attendanceList, 5);
   const latest = attendanceList.slice().sort((a, b) => b.date.localeCompare(a.date))[0];
   const recordName = grant.groupId ? grant.groupName ?? 'Student group' : grant.studentName;
   const subtitleParts = [
     recordName,
     snapshot?.subject ?? null,
+    grant.groupId ? 'Group' : 'Individual',
   ].filter(Boolean);
-  const accessLabels = [
-    grant.sections.attendance && 'Attendance',
-    grant.sections.payments && 'Payments',
-    grant.sections.reports && 'Reports',
-  ].filter(Boolean) as string[];
 
   return (
     <Card onPress={onPress} padded={false}>
-      <ListRow
-        leading={
-          <Avatar
-            name={grant.tutorName}
-            color={snapshot?.color}
-            size={36}
-            icon={grant.groupId ? 'people-outline' : undefined}
-          />
-        }
-        title={grant.tutorName}
-        subtitle={subtitleParts.join(' · ')}
-        trailing={
-          <View style={styles.teacherTrailing}>
-            {grant.groupId ? <Badge label="Group" color={Colors.primary} /> : null}
-            {unread > 0 ? <StatusDot color={Colors.statusMutualSkipped} size={8} /> : null}
+      <View style={styles.teacherTop}>
+        <Avatar
+          name={grant.tutorName}
+          color={snapshot?.color}
+          size={40}
+          icon={grant.groupId ? 'people-outline' : undefined}
+        />
+        <View style={styles.teacherCopy}>
+          <View style={styles.teacherTitleRow}>
+            <Text style={styles.teacherName} numberOfLines={1}>
+              {grant.tutorName}
+            </Text>
+            {unread > 0 ? <StatusDot color={Colors.brass} size={8} /> : null}
           </View>
-        }
-        showChevron
-        divider
-      />
-      <View style={styles.teacherFooter}>
-        <View style={styles.teacherMetric}>
-          <Text style={styles.teacherMetricValue}>
-            {snapshot?.loading ? '—' : taught}
+          <Text style={styles.teacherSubtitle} numberOfLines={1}>
+            {subtitleParts.join(' · ')}
           </Text>
-          <Text style={styles.teacherMetricLabel}>Taught this month</Text>
         </View>
-        <View style={[styles.teacherMetric, styles.teacherMetricRight]}>
-          <Text style={styles.teacherMetricValue}>
-            {latest ? shortDate(latest.date) : '—'}
-          </Text>
-          <Text style={styles.teacherMetricLabel}>Latest update</Text>
-        </View>
+        {paymentState !== 'hidden' ? (
+          <Badge
+            label={paymentState === 'paid' ? 'Paid' : 'Pending'}
+            color={paymentState === 'paid' ? Colors.statusTaught : Colors.brass}
+            backgroundColor={
+              paymentState === 'paid' ? Colors.statusTaughtSurface : Colors.brassSurface
+            }
+          />
+        ) : (
+          <Ionicons name="chevron-forward" size={16} color={Colors.textTertiary} />
+        )}
       </View>
-      {accessLabels.length > 0 ? (
-        <View style={styles.accessRow}>
-          {accessLabels.map((label) => (
-            <Badge key={label} label={label} color={Colors.textSecondary} />
-          ))}
+
+      <View style={styles.teacherFooter}>
+        <View style={styles.teacherStripWrap}>
+          {recentDots.length > 0 ? (
+            <AttendanceStrip statuses={recentDots} slots={5} size={6} />
+          ) : (
+            <Text style={styles.teacherMeta}>No classes yet</Text>
+          )}
+          <Text style={styles.teacherMeta}>
+            {snapshot?.loading ? '—' : `${taught} taught this mo`}
+          </Text>
         </View>
-      ) : null}
+        <Text style={styles.teacherLatest}>
+          {latest ? `Latest ${shortDate(latest.date)}` : '—'}
+        </Text>
+      </View>
     </Card>
   );
 }
 
 const styles = StyleSheet.create({
-  headerActions: {
-    flexDirection: 'row',
-    gap: Spacing.xs + 2,
-  },
   iconButton: {
     width: 40,
     height: 40,
@@ -526,42 +718,80 @@ const styles = StyleSheet.create({
     ...Typography.caption,
     color: Colors.textTertiary,
   },
-  summaryCard: {
+  heroCard: {
     marginBottom: Spacing.xl,
+    overflow: 'hidden',
   },
-  summaryHead: {
+  heroTop: {
+    padding: Spacing.lg,
+  },
+  heroTitleRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
   },
-  summaryLabel: {
+  heroLabel: {
     ...Typography.caption,
   },
-  summaryMonth: {
-    ...Typography.micro,
+  heroMonth: {
+    ...Typography.mono,
+    fontSize: 11,
+    color: Colors.textTertiary,
   },
-  summaryValue: {
-    ...Typography.display,
+  heroValue: {
+    fontFamily: Fonts.serifSemiBold,
+    fontSize: 40,
+    lineHeight: 46,
+    color: Colors.textPrimary,
+    fontVariant: ['tabular-nums'],
     marginTop: Spacing.xs,
   },
-  summaryStats: {
+  splitSection: {
+    marginTop: Spacing.md,
+    gap: Spacing.sm + 2,
+  },
+  splitLegend: {
     flexDirection: 'row',
-    marginTop: Spacing.lg,
-    paddingTop: Spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: Colors.borderSubtle,
+    flexWrap: 'wrap',
+    gap: Spacing.md,
   },
-  summaryStat: {
-    flex: 1,
+  legendStat: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
   },
-  statValue: {
-    fontFamily: Fonts.semibold,
-    fontSize: 18,
-    lineHeight: 24,
+  legendLabel: {
+    ...Typography.micro,
+    color: Colors.textTertiary,
+  },
+  legendCount: {
+    fontFamily: Fonts.monoMedium,
+    fontSize: 11,
     color: Colors.textPrimary,
     fontVariant: ['tabular-nums'],
   },
-  statLabel: {
+  stripRow: {
+    flexDirection: 'row',
+    borderTopWidth: 1,
+    borderTopColor: Colors.borderSubtle,
+  },
+  stripCell: {
+    flex: 1,
+    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.md,
+  },
+  stripBorder: {
+    borderLeftWidth: 1,
+    borderLeftColor: Colors.borderSubtle,
+  },
+  stripValue: {
+    fontFamily: Fonts.monoMedium,
+    fontSize: 15,
+    lineHeight: 20,
+    color: Colors.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  stripLabel: {
     ...Typography.micro,
     marginTop: 2,
   },
@@ -569,45 +799,82 @@ const styles = StyleSheet.create({
     gap: Spacing.md,
     marginBottom: Spacing.xl,
   },
-  teacherTrailing: {
+  teacherTop: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.sm,
+    gap: Spacing.md,
+    padding: Spacing.lg,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.borderSubtle,
   },
-  teacherFooter: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    paddingHorizontal: Spacing.lg,
-    paddingVertical: Spacing.md,
-  },
-  teacherMetric: {
+  teacherCopy: {
     flex: 1,
+    minWidth: 0,
   },
-  teacherMetricRight: {
-    alignItems: 'flex-end',
+  teacherTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.xs + 2,
   },
-  teacherMetricValue: {
+  teacherName: {
     fontFamily: Fonts.semibold,
     fontSize: 15,
     lineHeight: 20,
     color: Colors.textPrimary,
-    fontVariant: ['tabular-nums'],
+    flexShrink: 1,
   },
-  teacherMetricLabel: {
-    ...Typography.micro,
-    marginTop: 2,
+  teacherSubtitle: {
+    ...Typography.caption,
+    marginTop: 1,
   },
-  accessRow: {
+  teacherFooter: {
     flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: Spacing.xs + 2,
+    alignItems: 'center',
+    justifyContent: 'space-between',
     paddingHorizontal: Spacing.lg,
-    paddingBottom: Spacing.md,
+    paddingVertical: Spacing.md,
+    gap: Spacing.md,
+  },
+  teacherStripWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm,
+    flex: 1,
+  },
+  teacherMeta: {
+    ...Typography.micro,
+    color: Colors.textSecondary,
+  },
+  teacherLatest: {
+    fontFamily: Fonts.mono,
+    fontSize: 11,
+    color: Colors.textTertiary,
+  },
+  activityTrailing: {
+    alignItems: 'flex-end',
+    gap: 4,
+  },
+  activityDate: {
+    fontFamily: Fonts.mono,
+    fontSize: 11,
+    color: Colors.textTertiary,
   },
   sectionGap: {
     marginBottom: Spacing.xl,
   },
   emptyActivity: {
     paddingVertical: Spacing.xl,
+  },
+  sheetTitle: {
+    ...Typography.h1,
+    fontFamily: Fonts.serifMedium,
+  },
+  sheetSubtitle: {
+    ...Typography.caption,
+    marginTop: 2,
+    marginBottom: Spacing.lg,
+  },
+  sheetMenuCard: {
+    marginBottom: Spacing.xs,
   },
 });

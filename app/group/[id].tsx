@@ -4,8 +4,6 @@ import { Calendar } from 'react-native-calendars';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import {
-  Avatar,
-  Badge,
   Button,
   Card,
   EmptyState,
@@ -17,6 +15,8 @@ import {
   SplitBar,
   StatusDot,
 } from '../../components/ui';
+import GroupAttendanceSheet from '../../components/groups/GroupAttendanceSheet';
+import GroupPaymentSheet from '../../components/groups/GroupPaymentSheet';
 import { DEFAULT_GRANT_SECTIONS, useTuition } from '../../context/TuitionContext';
 import { useSettings } from '../../context/SettingsContext';
 import { computeGroupMemberEarningsForMonth } from '../../utils/earnings';
@@ -54,6 +54,8 @@ export default function GroupScreen() {
   const [month, setMonth] = useState(() => new Date());
   const [exporting, setExporting] = useState(false);
   const [exportingMemberId, setExportingMemberId] = useState<string | null>(null);
+  const [attendanceSheetOpen, setAttendanceSheetOpen] = useState(false);
+  const [paymentSheetOpen, setPaymentSheetOpen] = useState(false);
   const [viewerEmail, setViewerEmail] = useState(group?.viewerEmail ?? '');
   const [viewerSections, setViewerSections] = useState<GrantSections>(DEFAULT_GRANT_SECTIONS);
   const [savingShare, setSavingShare] = useState(false);
@@ -297,7 +299,15 @@ export default function GroupScreen() {
     );
 
   const monthLabel = month.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-  const todayRecord = records.find((r) => r.date === todayKey);
+  const monthSessionCount = records.filter((r) => r.date.startsWith(monthKey)).length;
+  const dueMemberRows = memberRows.filter((row) => row.amount > 0);
+  const paidMemberCount = dueMemberRows.filter((row) => row.paid).length;
+
+  const handleMarkAllPaid = async (studentIds: string[], targetMonthKey: string) => {
+    for (const studentId of studentIds) {
+      await markPaid(studentId, targetMonthKey);
+    }
+  };
 
   return (
     <Screen scroll safeBottom bottomPadding={Spacing.xxl}>
@@ -364,6 +374,48 @@ export default function GroupScreen() {
         </View>
       </Card>
 
+      <View style={styles.sheetTriggerRow}>
+        <Pressable
+          onPress={() => setAttendanceSheetOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Open full attendance sheet"
+          style={({ pressed }) => [
+            styles.sheetTriggerCard,
+            pressed && styles.sheetTriggerPressed,
+          ]}
+        >
+          <View style={[styles.sheetTriggerIcon, { backgroundColor: Colors.primarySurface }]}>
+            <Ionicons name="grid-outline" size={18} color={Colors.primary} />
+          </View>
+          <View style={styles.sheetTriggerCopy}>
+            <Text style={styles.sheetTriggerTitle}>Attendance sheet</Text>
+            <Text style={styles.sheetTriggerMeta}>
+              {monthSessionCount} {monthSessionCount === 1 ? 'session' : 'sessions'} · {month.toLocaleDateString('en-US', { month: 'short' })}
+            </Text>
+          </View>
+        </Pressable>
+
+        <Pressable
+          onPress={() => setPaymentSheetOpen(true)}
+          accessibilityRole="button"
+          accessibilityLabel="Open full payment sheet"
+          style={({ pressed }) => [
+            styles.sheetTriggerCard,
+            pressed && styles.sheetTriggerPressed,
+          ]}
+        >
+          <View style={[styles.sheetTriggerIcon, { backgroundColor: Colors.brassSurface }]}>
+            <Ionicons name="wallet-outline" size={18} color={Colors.brass} />
+          </View>
+          <View style={styles.sheetTriggerCopy}>
+            <Text style={styles.sheetTriggerTitle}>Payment sheet</Text>
+            <Text style={styles.sheetTriggerMeta}>
+              {paidMemberCount}/{dueMemberRows.length} paid · 6m view
+            </Text>
+          </View>
+        </Pressable>
+      </View>
+
       <Card padded={false} style={styles.sectionGap}>
         <Calendar
           current={toDateKey(month)}
@@ -399,82 +451,6 @@ export default function GroupScreen() {
           ))}
         </View>
         <Text style={styles.calendarHint}>Tap a date to cycle status · long-press to clear</Text>
-      </Card>
-
-      <SectionHeader title={`Members & payments · ${monthLabel}`} />
-      <Card padded={false} style={styles.sectionGap}>
-        {memberRows.length === 0 ? (
-          <EmptyState icon="people-outline" title="No members yet" style={styles.emptyRoster} />
-        ) : (
-          memberRows.map(({ student, amount, paid }, index) => (
-            <ListRow
-              key={student.id}
-              leading={<Avatar name={student.name} color={student.color} size={36} />}
-              title={student.name}
-              subtitle={
-                student.discount > 0
-                  ? `${formatMoney(amount, currencySymbol)} · ${formatMoney(student.discount, currencySymbol)} discount`
-                  : formatMoney(amount, currencySymbol)
-              }
-              trailing={
-                <View style={styles.memberTrailing}>
-                  <Pressable
-                    onPress={() => exportMemberMonthlyReport(student)}
-                    hitSlop={8}
-                    disabled={exportingMemberId === student.id}
-                    style={({ pressed }) => [styles.shareMiniBtn, pressed && styles.pressed]}
-                  >
-                    <Ionicons name="share-outline" size={16} color={Colors.textSecondary} />
-                  </Pressable>
-                  <Badge
-                    label={paid ? 'Paid' : 'Pending'}
-                    color={paid ? Colors.statusTaught : Colors.statusMutualSkipped}
-                  />
-                </View>
-              }
-              divider={index < memberRows.length - 1}
-              onPress={() => (paid ? markPending(student.id, monthKey) : markPaid(student.id, monthKey))}
-            />
-          ))
-        )}
-      </Card>
-
-      <SectionHeader title="Roster for today" />
-      <Card padded={false} style={styles.sectionGap}>
-        {members.map((student, index) => {
-          const status = todayRecord?.memberAttendance?.[student.id];
-          const label =
-            status === 'present' ? 'Present' : status === 'absent' ? 'Absent' : 'Not taken';
-          const color =
-            status === 'present'
-              ? Colors.statusTaught
-              : status === 'absent'
-                ? Colors.statusTeacherCancelled
-                : Colors.textTertiary;
-
-          return (
-            <ListRow
-              key={student.id}
-              title={student.name}
-              trailing={
-                <Badge
-                  label={label}
-                  color={color}
-                  backgroundColor={status ? undefined : Colors.surfaceElevated}
-                />
-              }
-              divider={index < members.length - 1}
-              onPress={() =>
-                setGroupMemberAttendance(
-                  id,
-                  todayKey,
-                  student.id,
-                  status === 'present' ? 'absent' : status === 'absent' ? null : 'present'
-                )
-              }
-            />
-          );
-        })}
       </Card>
 
       <SectionHeader title="Reports" />
@@ -541,6 +517,40 @@ export default function GroupScreen() {
           />
         ) : null}
       </Card>
+
+      <GroupAttendanceSheet
+        visible={attendanceSheetOpen}
+        groupName={group.name}
+        members={members}
+        records={records}
+        month={month}
+        onChangeMonth={setMonth}
+        onToggleMember={(date, studentId, status) =>
+          setGroupMemberAttendance(id, date, studentId, status)
+        }
+        onAddToday={() => setGroupAttendanceStatus(id, todayKey, 'taught')}
+        onClose={() => setAttendanceSheetOpen(false)}
+      />
+
+      <GroupPaymentSheet
+        visible={paymentSheetOpen}
+        group={group}
+        members={members}
+        records={records}
+        payments={payments}
+        month={month}
+        currencySymbol={currencySymbol}
+        exportingMemberId={exportingMemberId}
+        onChangeMonth={setMonth}
+        onTogglePayment={(studentId, targetMonthKey, currentlyPaid) =>
+          currentlyPaid
+            ? markPending(studentId, targetMonthKey)
+            : markPaid(studentId, targetMonthKey)
+        }
+        onMarkAllPaid={handleMarkAllPaid}
+        onExportMemberPdf={exportMemberMonthlyReport}
+        onClose={() => setPaymentSheetOpen(false)}
+      />
     </Screen>
   );
 }
@@ -561,9 +571,6 @@ const styles = StyleSheet.create({
   },
   disabled: {
     opacity: 0.45,
-  },
-  pressed: {
-    opacity: 0.65,
   },
   stripRow: {
     flexDirection: 'row',
@@ -595,6 +602,49 @@ const styles = StyleSheet.create({
   sectionGap: {
     marginBottom: Spacing.xl,
   },
+  sheetTriggerRow: {
+    flexDirection: 'row',
+    gap: Spacing.sm + 2,
+    marginBottom: Spacing.lg,
+  },
+  sheetTriggerCard: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: Spacing.sm + 2,
+    paddingVertical: Spacing.md,
+    paddingHorizontal: Spacing.md,
+    borderRadius: Radius.md,
+    backgroundColor: Colors.surface,
+    borderWidth: 1,
+    borderColor: Colors.border,
+  },
+  sheetTriggerPressed: {
+    backgroundColor: Colors.surfaceElevated,
+  },
+  sheetTriggerIcon: {
+    width: 34,
+    height: 34,
+    borderRadius: Radius.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  sheetTriggerCopy: {
+    flex: 1,
+    minWidth: 0,
+  },
+  sheetTriggerTitle: {
+    fontFamily: Fonts.semibold,
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.textPrimary,
+  },
+  sheetTriggerMeta: {
+    fontFamily: Fonts.mono,
+    fontSize: 11,
+    color: Colors.textTertiary,
+    marginTop: 1,
+  },
   calendar: {
     paddingHorizontal: Spacing.xs,
     paddingTop: Spacing.xs,
@@ -622,21 +672,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: Spacing.lg,
     paddingTop: Spacing.sm,
     paddingBottom: Spacing.md,
-  },
-  emptyRoster: {
-    paddingVertical: Spacing.xl,
-  },
-  memberTrailing: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-  },
-  shareMiniBtn: {
-    width: 32,
-    height: 32,
-    borderRadius: Radius.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
   },
   switches: {
     marginTop: Spacing.md,
