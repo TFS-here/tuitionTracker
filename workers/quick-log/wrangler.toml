@@ -1,0 +1,16 @@
+name = "tuition-tracker-quick-log"
+main = "src/index.ts"
+compatibility_date = "2025-05-01"
+
+[vars]
+FIREBASE_PROJECT_ID = "tuitiontracker-47388"
+GEMINI_MODEL = "gemini-3.5-flash-lite"
+ALLOWED_ORIGIN = "*"
+RATE_LIMIT_PER_MINUTE = "15"
+
+# Set your API key once via:
+#   wrangler secret put GEMINI_API_KEY
+# Optional multi-edge rate limiting KV binding:
+# [[kv_namespaces]]
+# binding = "RATE_LIMIT_KV"
+# id = "YOUR_KV_NAMESPACE_ID"

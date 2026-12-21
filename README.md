@@ -18,6 +18,7 @@ A mobile app for private tutors to manage students, track attendance, and monito
 - **Viewer Portal & Objections** — Share read-only attendance, payment, and report access for both individual students and groups with verified viewer emails, with live objection threads
 - **Profile & Settings** — Editable display name, phone number, and currency symbol — persisted in both Firestore and AsyncStorage for instant offline access
 - **Offline-First UX & Deterministic Sync Queue** — Attendance and payment edits save optimistically via a persistent AsyncStorage queue with idempotent doc IDs, last-write-wins coalescing, exponential backoff retries, AppState resume flushing, and a quiet dashboard sync banner when changes wait or fail
+- **Natural-Language Quick Log (Optional AI Proxy)** — Confirm-before-write sheet that parses English, Banglish, or Bengali tutor notes via a Cloudflare Worker Gemini proxy (`responseSchema` JSON, Firebase JWT verification, rate limiting), validates every suggestion deterministically against the real roster, and routes confirmed changes through the offline mutation queue
 - **Warm Evening Study Desk UI** — Warm espresso-charcoal surfaces, chalkboard sage-emerald accent, subtle brass highlights, `Newsreader` editorial display titles, `IBM Plex Mono` ledger figures, and `Inter` UI typography
 - **Monthly Ledger & 6-Month Earnings Chart** — Real-time Collected vs Pending split bar, 3-column ruled register strip, interactive 6-month earnings bar chart, and recent 5-class attendance dot strips across student/group lists
 
@@ -52,6 +53,7 @@ tuition-tracker/
 ├── components/
 │   ├── dashboard/          # Dashboard, EarningsChart, TodayClasses
 │   ├── objections/         # ObjectionSheet
+│   ├── quicklog/           # QuickLogSheet (confirm-before-write natural-language entry)
 │   ├── students/           # StudentListItem
 │   └── ui/                 # Screen, Header, SectionHeader, Card, ListRow, Button, Input, Badge, SplitBar, AttendanceStrip, SyncStatusBanner, SegmentedControl, Sheet, EmptyState, Avatar, TimeWheelSheet
 ├── config/
@@ -71,26 +73,31 @@ tuition-tracker/
 │   ├── localStorage.ts     # Typed AsyncStorage persistence & offline migration helpers
 │   ├── tuitionRepository.ts # Pure Firestore CRUD, transactions, batches & live listeners
 │   └── types.ts            # Shared repository & domain input interfaces
+├── services/
+│   └── quickLogClient.ts   # Typed HTTP client for the Quick Log proxy (Firebase ID token auth)
 ├── sync/
 │   ├── mutationExecutor.ts # Idempotent Firestore write executor
 │   ├── queueCore.ts        # Pure FIFO queue, coalescing, backoff & optimistic overlay engine
 │   ├── queueStorage.ts     # Resilient AsyncStorage persistence for queued mutations
 │   ├── types.ts            # Discriminated union mutation & sync status types
 │   └── useOfflineMutationQueue.ts # Single-flight flush hook with AppState resume & retry timer
-├── tests/                  # Vitest unit tests (earnings, ledger, date, tuitionDomain, syncQueue) & rules/ suite
+├── tests/                  # Vitest unit tests (earnings, ledger, date, tuitionDomain, syncQueue, quickLog) & rules/ suite
 │   └── rules/              # Real Firestore security rules tests (@firebase/rules-unit-testing)
 ├── types/
 │   └── index.ts            # Domain models & snapshot types
-└── utils/
-    ├── attendance.ts       # Status cycling logic & distinct 4-state colors
-    ├── date.ts             # Local date/time key helpers
-    ├── earnings.ts         # Monthly/yearly/lifetime earnings computation
-    ├── format.ts           # Display formatting
-    ├── ledger.ts           # Shared monthly collected/pending rollups & Firestore `in` query chunking
-    ├── objections.ts       # Objection target formatting & grant student ID extraction
-    ├── report.ts           # Clean HTML-to-PDF generation & sharing
-    ├── tuitionDomain.ts    # Pure validation, payment snapshot builder, stats & demo helpers
-    └── tutorial.ts         # Onboarding completion flags
+├── utils/
+│   ├── attendance.ts       # Status cycling logic & distinct 4-state colors
+│   ├── date.ts             # Local date/time key helpers
+│   ├── earnings.ts         # Monthly/yearly/lifetime earnings computation
+│   ├── format.ts           # Display formatting
+│   ├── ledger.ts           # Shared monthly collected/pending rollups & Firestore `in` query chunking
+│   ├── objections.ts       # Objection target formatting & grant student ID extraction
+│   ├── quickLog.ts         # Pure Quick Log roster serialization & deterministic response validator
+│   ├── report.ts           # Clean HTML-to-PDF generation & sharing
+│   ├── tuitionDomain.ts    # Pure validation, payment snapshot builder, stats & demo helpers
+│   └── tutorial.ts         # Onboarding completion flags
+└── workers/
+    └── quick-log/          # Free-tier Cloudflare Worker Gemini proxy + 15-case eval suite
 ```
 
 ## Prerequisites
@@ -199,9 +206,10 @@ flowchart TB
     end
 
     subgraph Core["Pure Logic & Offline Sync"]
-        Domain["utils/* (earnings, ledger, tuitionDomain, date, objections)"]
+        Domain["utils/* (earnings, ledger, tuitionDomain, date, objections, quickLog)"]
         Queue["sync/queueCore.ts (Coalescing, FIFO, Backoff, Overlays)"]
         QueueHook["sync/useOfflineMutationQueue.ts (Single-Flight Flush)"]
+        QuickProxy["workers/quick-log (Cloudflare Worker + Gemini)"]
     end
 
     subgraph Data["Persistence & Backend"]
@@ -213,6 +221,8 @@ flowchart TB
 
     Screens --> Ctx
     Screens --> PDF
+    Screens --> QuickProxy
+    QuickProxy --> Domain
     Portal --> ObjCtx
     Ctx --> Hooks
     Hooks --> Domain
@@ -232,7 +242,7 @@ flowchart TB
 
 ```bash
 npm run typecheck   # Strict TypeScript check (tsc --noEmit)
-npm test            # Run Vitest unit tests (earnings, ledger, date, tuitionDomain, syncQueue)
+npm test            # Run Vitest unit tests (earnings, ledger, date, tuitionDomain, syncQueue, quickLog)
 npm run test:watch  # Watch mode during development
 npm run test:rules  # Run Firestore security rules tests against the local emulator
 ```
@@ -254,6 +264,7 @@ GitHub Actions (`.github/workflows/ci.yml`) runs two jobs on every push and pull
 - **Layered Repository & Domain Hook Architecture**: `TuitionContext.tsx` (~1,200 lines originally) is split into pure domain helpers (`utils/tuitionDomain.ts`), typed data access repositories (`repositories/localStorage.ts`, `repositories/tuitionRepository.ts`), and focused React hooks (`hooks/tuition/`). `TuitionContext.tsx` now serves as a thin composition root keeping the `useTuition()` contract stable while isolating business logic for unit testing.
 - **Chunked Group Viewer Objections Queries**: `ObjectionsContext.tsx` extracts deduplicated student IDs across both single-student and group grants (`getGrantStudentIds`) and chunks `studentId in [...]` queries to 30 items via `chunkArray`, fixing group-viewer objection visibility while staying aligned with Firestore rules and query limits.
 - **Deterministic Offline Mutation Queue (No NetInfo Native Dependency)**: High-frequency attendance, group roster, and payment writes flow through `sync/queueCore.ts` using deterministic document IDs (`${studentId}_${date}`, `${groupId}_${date}`, `${studentId}_${month}`), per-entity coalescing, capped exponential backoff (2s–60s), permanent-vs-transient error classification, single-flight serialized flushing, and optimistic read overlays over Firestore snapshots. Triggering retries via Firestore write outcomes + backoff timers + `AppState` foreground resume avoids requiring a native `NetInfo` module so Expo Go and standalone builds behave identically. Viewer-grant sharing and group creation intentionally remain online-only atomic transactions so tutors are never misled into thinking access was granted while offline.
+- **Probabilistic AI Parser + Deterministic Execution Boundary (`Quick Log`)**: Natural-language parsing lives behind a free-tier Cloudflare Worker proxy (`workers/quick-log`) so `GEMINI_API_KEY` never ships in the Expo bundle. The Worker verifies Firebase RS256 ID tokens via Google's public JWKS, enforces per-user rate limits, and requests strict JSON via Gemini `responseSchema` (`gemini-3.5-flash-lite`, `temperature: 0`). Only minimal non-PII roster metadata (`id`, `name`, `subject`, `type`) is sent — never emails, phone numbers, rates, or payment history. Every returned action is re-validated deterministically on-device (`utils/quickLog.ts`), previewed in a checkbox confirmation sheet, and committed exclusively through the existing offline mutation queue (`markPaid`/`markPending` scoped to individual students in v1 to avoid cross-group name collisions). Verified **15/15** on the live evaluation suite (`workers/quick-log/eval.mjs`) covering English, Banglish, Bengali, ambiguity, and prompt-injection cases.
 
 ## Build Troubleshooting
 

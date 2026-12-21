@@ -1,10 +1,11 @@
-import React, { useMemo } from 'react';
+import React, { useMemo, useState } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { Badge, Card, Header, ListRow, Screen, SplitBar, StatusDot, SyncStatusBanner } from '../ui';
 import TodayClasses from './TodayClasses';
 import EarningsChart, { MonthlyEarningsPoint } from './EarningsChart';
+import QuickLogSheet from '../quicklog/QuickLogSheet';
 import { useTuition } from '../../context/TuitionContext';
 import { useSettings } from '../../context/SettingsContext';
 import { useObjections } from '../../context/ObjectionsContext';
@@ -30,6 +31,7 @@ export default function Dashboard() {
   } = useTuition();
   const { currencySymbol } = useSettings();
   const { unreadCount } = useObjections();
+  const [quickLogOpen, setQuickLogOpen] = useState(false);
 
   const now = new Date();
   const monthYearLabel = now.toLocaleDateString('en-US', {
@@ -219,7 +221,21 @@ export default function Dashboard() {
       {/* Hero Moment 2 — Interactive 6-Month Earnings Chart */}
       <EarningsChart data={ledgerSummary.series} currencySymbol={currencySymbol} />
 
+      <Card padded={false} style={styles.objectionsCard}>
+        <ListRow
+          leading={
+            <Ionicons name="create-outline" size={20} color={Colors.primary} />
+          }
+          title="Quick log"
+          subtitle="Type a class or payment note to review & save"
+          showChevron
+          onPress={() => setQuickLogOpen(true)}
+        />
+      </Card>
+
       <TodayClasses />
+
+      <QuickLogSheet visible={quickLogOpen} onClose={() => setQuickLogOpen(false)} />
     </Screen>
   );
 }

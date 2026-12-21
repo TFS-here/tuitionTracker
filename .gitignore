@@ -14,3 +14,5 @@ firestore-debug.log
 .env
 .claude/
 .ci-export-android/
+.dev.vars
+workers/quick-log/.wrangler/
