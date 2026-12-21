@@ -1,0 +1,18 @@
+node_modules/
+.git/
+.expo/
+.claude/
+dist/
+inspection_output/
+
+android/.gradle/
+android/build/
+android/app/build/
+
+*.apk
+*.aab
+*.log
+firestore-debug.log
+OBJECTIONS_HANDOFF.md
+tart
+e -File*

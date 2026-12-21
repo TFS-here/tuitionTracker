@@ -3,23 +3,297 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Server-only. The Admin SDK inside Cloud Functions bypasses these rules
-    // entirely, so this line's only job is to make sure no client — signed
-    // in or not — can ever read or write an OTP record directly. Without
-    // this, someone could hand-craft a Firestore write to forge a "verified"
-    // code for any email without ever receiving it.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function callerEmail() {
+      return isAuthenticated() && request.auth.token.email != null
+        ? request.auth.token.email.lower()
+        : '';
+    }
+
+    function grantPathFor(tutorUid) {
+      return /databases/$(database)/documents/viewerGrants/$(callerEmail())/tutors/$(tutorUid);
+    }
+
+    function isVerifiedViewerOf(tutorUid) {
+      return isAuthenticated()
+        && request.auth.token.email_verified == true
+        && callerEmail() != ''
+        && exists(grantPathFor(tutorUid));
+    }
+
+    function grantOf(tutorUid) {
+      return get(grantPathFor(tutorUid)).data;
+    }
+
+    function grantHasStudent(tutorUid, studentId) {
+      let grant = grantOf(tutorUid);
+      return ('studentId' in grant && grant.studentId == studentId)
+        || ('studentIds' in grant && grant.studentIds != null && studentId in grant.studentIds);
+    }
+
+    function grantHasSection(tutorUid, section) {
+      let grant = grantOf(tutorUid);
+      return 'sections' in grant && grant.sections != null && grant.sections[section] == true;
+    }
+
+    function isTutorOf(data) {
+      return isAuthenticated() && request.auth.uid == data.tutorUid;
+    }
+
+    function isViewerOf(data) {
+      return isVerifiedViewerOf(data.tutorUid)
+        && data.viewerEmail == callerEmail()
+        && grantHasStudent(data.tutorUid, data.studentId);
+    }
+
+    function validObjectionStatus(status) {
+      return status == 'open' || status == 'resolved' || status == 'dismissed';
+    }
+
+    function validAttendanceStatus(status) {
+      return status in [
+        'taught',
+        'studentCancelled',
+        'teacherCancelled',
+        'mutualSkipped',
+        'skipped',
+        'cancelled'
+      ];
+    }
+
+    function validTarget(target) {
+      return target.keys().hasOnly(['type', 'date', 'month', 'statusAtReport'])
+        && ((target.type == 'attendance'
+            && target.date is string
+            && target.month == null
+            && (target.statusAtReport == null || validAttendanceStatus(target.statusAtReport)))
+          || (target.type == 'payment'
+            && target.date == null
+            && target.month is string
+            && (target.statusAtReport == 'paid' || target.statusAtReport == 'due')));
+    }
+
+    function objectionParentAfter(objectionId) {
+      return getAfter(/databases/$(database)/documents/objections/$(objectionId)).data;
+    }
+
+    function objectionParent(objectionId) {
+      return get(/databases/$(database)/documents/objections/$(objectionId)).data;
+    }
+
+    // Server-only. The Admin SDK inside Cloud Functions bypasses these rules.
     match /otpRequests/{email} {
       allow read, write: if false;
     }
 
-    // Every user's students/attendance live under their own uid. Only that
-    // exact authenticated session may touch it — nobody can read or write
-    // another user's data, even other signed-in users.
-    match /users/{userId}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+    match /users/{userId} {
+      function isOwner() {
+        return isAuthenticated() && request.auth.uid == userId;
+      }
+
+      // Settings/Profile doc: viewers need currencySymbol, but only the owner writes it.
+      // Restrict writes to legitimate profile/settings keys only. Prevent role/permission escalation.
+      allow get: if isOwner() || isVerifiedViewerOf(userId);
+      allow create, update: if isOwner()
+        && request.resource.data.keys().hasOnly(['currencySymbol', 'displayName', 'phone'])
+        && (!('currencySymbol' in request.resource.data) || (request.resource.data.currencySymbol is string && request.resource.data.currencySymbol.size() <= 10))
+        && (!('displayName' in request.resource.data) || (request.resource.data.displayName is string && request.resource.data.displayName.size() <= 100))
+        && (!('phone' in request.resource.data) || (request.resource.data.phone is string && request.resource.data.phone.size() <= 30));
+      allow delete: if isOwner();
+
+      match /students/{studentId} {
+        allow read: if isOwner()
+          || (isVerifiedViewerOf(userId) && grantHasStudent(userId, studentId));
+        allow create, update: if isOwner()
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.rate is number
+          && request.resource.data.rate >= 0
+          && request.resource.data.rateType in ['perClass', 'flatMonthly'];
+        allow delete: if isOwner();
+      }
+
+      match /groups/{groupId} {
+        allow read: if isOwner()
+          || (isVerifiedViewerOf(userId) && 'groupId' in grantOf(userId) && grantOf(userId).groupId == groupId);
+        allow create, update: if isOwner()
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0;
+        allow delete: if isOwner();
+      }
+
+      match /groupStudents/{studentId} {
+        allow read: if isOwner()
+          || (isVerifiedViewerOf(userId)
+              && 'groupId' in grantOf(userId)
+              && resource.data.groupId == grantOf(userId).groupId
+              && grantHasStudent(userId, studentId));
+        allow create: if isOwner()
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.groupId is string
+          && (exists(/databases/$(database)/documents/users/$(userId)/groups/$(request.resource.data.groupId))
+              || existsAfter(/databases/$(database)/documents/users/$(userId)/groups/$(request.resource.data.groupId)));
+        allow update: if isOwner()
+          && request.resource.data.name is string
+          && request.resource.data.name.size() > 0
+          && request.resource.data.groupId == resource.data.groupId;
+        allow delete: if isOwner();
+      }
+
+      match /groupAttendance/{docId} {
+        allow read: if isOwner()
+          || (isVerifiedViewerOf(userId)
+              && (grantHasSection(userId, 'attendance') || grantHasSection(userId, 'reports'))
+              && 'groupId' in grantOf(userId)
+              && resource.data.groupId == grantOf(userId).groupId);
+        allow create: if isOwner()
+          && request.resource.data.groupId is string
+          && request.resource.data.date is string
+          && validAttendanceStatus(request.resource.data.status)
+          && (exists(/databases/$(database)/documents/users/$(userId)/groups/$(request.resource.data.groupId))
+              || existsAfter(/databases/$(database)/documents/users/$(userId)/groups/$(request.resource.data.groupId)));
+        allow update: if isOwner()
+          && request.resource.data.groupId == resource.data.groupId
+          && request.resource.data.date == resource.data.date
+          && validAttendanceStatus(request.resource.data.status);
+        allow delete: if isOwner();
+      }
+
+      // Viewer queries must include where('studentId', '==', grantedStudentId).
+      match /attendance/{docId} {
+        allow read: if isOwner()
+          || (isVerifiedViewerOf(userId)
+              && (grantHasSection(userId, 'attendance') || grantHasSection(userId, 'reports'))
+              && grantHasStudent(userId, resource.data.studentId));
+        allow create: if isOwner()
+          && request.resource.data.studentId is string
+          && request.resource.data.date is string
+          && validAttendanceStatus(request.resource.data.status)
+          && (exists(/databases/$(database)/documents/users/$(userId)/students/$(request.resource.data.studentId))
+              || existsAfter(/databases/$(database)/documents/users/$(userId)/students/$(request.resource.data.studentId)));
+        allow update: if isOwner()
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.date == resource.data.date
+          && validAttendanceStatus(request.resource.data.status);
+        allow delete: if isOwner();
+      }
+
+      match /payments/{docId} {
+        function studentBelongsToTutor(sid) {
+          return exists(/databases/$(database)/documents/users/$(userId)/students/$(sid))
+            || existsAfter(/databases/$(database)/documents/users/$(userId)/students/$(sid))
+            || exists(/databases/$(database)/documents/users/$(userId)/groupStudents/$(sid))
+            || existsAfter(/databases/$(database)/documents/users/$(userId)/groupStudents/$(sid));
+        }
+
+        function validSnapshots(data) {
+          return (!('amountDue' in data) || (data.amountDue is number && data.amountDue >= 0))
+            && (!('amountPaid' in data) || (data.amountPaid is number && data.amountPaid >= 0))
+            && (!('rateSnapshot' in data) || (data.rateSnapshot is number && data.rateSnapshot >= 0))
+            && (!('discountSnapshot' in data) || (data.discountSnapshot is number && data.discountSnapshot >= 0))
+            && (!('rateTypeSnapshot' in data) || (data.rateTypeSnapshot in ['perClass', 'flatMonthly']))
+            && (!('groupId' in data) || data.groupId == null || (data.groupId is string && (exists(/databases/$(database)/documents/users/$(userId)/groups/$(data.groupId)) || existsAfter(/databases/$(database)/documents/users/$(userId)/groups/$(data.groupId)))));
+        }
+
+        allow read: if isOwner()
+          || (isVerifiedViewerOf(userId)
+              && grantHasSection(userId, 'payments')
+              && grantHasStudent(userId, resource.data.studentId));
+
+        allow create: if isOwner()
+          && docId == request.resource.data.studentId + '_' + request.resource.data.month
+          && request.resource.data.studentId is string
+          && request.resource.data.month is string
+          && request.resource.data.paidAt is string
+          && studentBelongsToTutor(request.resource.data.studentId)
+          && validSnapshots(request.resource.data);
+
+        allow update: if isOwner()
+          && request.resource.data.studentId == resource.data.studentId
+          && request.resource.data.month == resource.data.month
+          && request.resource.data.paidAt is string
+          && validSnapshots(request.resource.data);
+
+        allow delete: if isOwner();
+      }
     }
 
-    // Deny everything else by default.
+    match /viewerGrants/{emailLower}/tutors/{tutorUid} {
+      allow read: if isAuthenticated()
+        && request.auth.token.email != null
+        && request.auth.token.email.lower() == emailLower;
+
+      allow create, update: if isAuthenticated()
+        && request.auth.uid == tutorUid
+        && emailLower == emailLower.lower()
+        && request.resource.data.tutorUid == tutorUid
+        && (request.resource.data.studentId == null
+            || exists(/databases/$(database)/documents/users/$(tutorUid)/students/$(request.resource.data.studentId))
+            || existsAfter(/databases/$(database)/documents/users/$(tutorUid)/students/$(request.resource.data.studentId))
+            || exists(/databases/$(database)/documents/users/$(tutorUid)/groupStudents/$(request.resource.data.studentId))
+            || existsAfter(/databases/$(database)/documents/users/$(tutorUid)/groupStudents/$(request.resource.data.studentId)))
+        && (!('groupId' in request.resource.data)
+            || request.resource.data.groupId == null
+            || exists(/databases/$(database)/documents/users/$(tutorUid)/groups/$(request.resource.data.groupId))
+            || existsAfter(/databases/$(database)/documents/users/$(tutorUid)/groups/$(request.resource.data.groupId)));
+
+      allow delete: if isAuthenticated() && request.auth.uid == tutorUid;
+    }
+
+    match /objections/{objectionId} {
+      allow create: if request.resource.data.keys().hasOnly([
+          'tutorUid', 'viewerEmail', 'studentId', 'studentName', 'target',
+          'status', 'createdAt', 'lastMessageAt', 'lastMessageBy',
+          'unreadForTutor', 'unreadForViewer'
+        ])
+        && isViewerOf(request.resource.data)
+        && request.resource.data.studentName is string
+        && request.resource.data.studentName.size() > 0
+        && request.resource.data.status == 'open'
+        && request.resource.data.createdAt is string
+        && request.resource.data.lastMessageAt == request.resource.data.createdAt
+        && request.resource.data.lastMessageBy == 'viewer'
+        && request.resource.data.unreadForTutor == true
+        && request.resource.data.unreadForViewer == false
+        && validTarget(request.resource.data.target);
+
+      // List queries must constrain tutorUid or viewerEmail to the caller.
+      allow read: if isTutorOf(resource.data) || isViewerOf(resource.data);
+
+      allow update: if validObjectionStatus(request.resource.data.status)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'status', 'lastMessageAt', 'lastMessageBy',
+          'unreadForTutor', 'unreadForViewer'
+        ])
+        && ((isTutorOf(resource.data)
+              && request.resource.data.lastMessageBy in ['tutor', resource.data.lastMessageBy])
+          || (isViewerOf(resource.data)
+              && request.resource.data.status == resource.data.status
+              && request.resource.data.lastMessageBy in ['viewer', resource.data.lastMessageBy]));
+
+      allow delete: if isTutorOf(resource.data);
+
+      match /messages/{messageId} {
+        allow create: if request.resource.data.keys().hasOnly(['authorRole', 'body', 'createdAt'])
+          && request.resource.data.body is string
+          && request.resource.data.body.size() > 0
+          && request.resource.data.body.size() <= 1000
+          && request.resource.data.createdAt is string
+          && ((isTutorOf(objectionParentAfter(objectionId))
+                && request.resource.data.authorRole == 'tutor')
+            || (isViewerOf(objectionParentAfter(objectionId))
+                && request.resource.data.authorRole == 'viewer'));
+
+        allow read: if isTutorOf(objectionParent(objectionId))
+          || isViewerOf(objectionParent(objectionId));
+        allow update, delete: if false;
+      }
+    }
+
     match /{document=**} {
       allow read, write: if false;
     }

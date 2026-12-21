@@ -2,6 +2,7 @@ import React, { createContext, useCallback, useContext, useEffect, useState } fr
 import {
   createUserWithEmailAndPassword,
   onAuthStateChanged,
+  sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
   signOut as firebaseSignOut,
@@ -21,6 +22,9 @@ interface AuthContextValue {
   signIn: (email: string, password: string) => Promise<void>;
   sendPasswordReset: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
+  emailVerified: boolean;
+  sendVerificationEmail: () => Promise<void>;
+  refreshVerification: () => Promise<boolean>;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
@@ -44,10 +48,14 @@ function messageFrom(error: unknown, fallback: string): string {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [initializing, setInitializing] = useState(true);
+  // Mirrors user.emailVerified, but it's stable enough for React renders and
+  // gets explicitly refreshed after a verification link is clicked.
+  const [emailVerified, setEmailVerified] = useState(false);
 
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
+      setEmailVerified(nextUser?.emailVerified ?? false);
       setInitializing(false);
     });
     return unsubscribe;
@@ -58,10 +66,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       const credential = await createUserWithEmailAndPassword(auth, email, password);
       if (name?.trim()) {
         await updateProfile(credential.user, { displayName: name.trim() });
-        // Sync local state — updateProfile mutates the User object in-place,
-        // so React won't see a reference change unless we force a re-read.
-        setUser({ ...credential.user });
       }
+      // Every new account verifies before it can consume a viewer grant. Tutor
+      // accounts can still use the app while unverified; the claim is required
+      // only by cross-account viewer reads in Firestore rules.
+      await sendEmailVerification(credential.user);
+      setUser({ ...credential.user });
+      setEmailVerified(false);
     } catch (error) {
       throw new Error(messageFrom(error, 'Could not create your account — try again.'));
     }
@@ -83,11 +94,47 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const sendVerificationEmail = useCallback(async () => {
+    if (!auth.currentUser) throw new Error('Sign in before requesting a verification email.');
+    try {
+      await sendEmailVerification(auth.currentUser);
+    } catch (error) {
+      throw new Error(messageFrom(error, 'Could not send the verification email — try again.'));
+    }
+  }, []);
+
+  const refreshVerification = useCallback(async (): Promise<boolean> => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) return false;
+    try {
+      await currentUser.reload();
+      // email_verified is embedded in the ID token. Reloading the User object
+      // alone leaves Firestore evaluating the stale token and denying access.
+      await currentUser.getIdToken(true);
+      const verified = currentUser.emailVerified;
+      setUser({ ...currentUser });
+      setEmailVerified(verified);
+      return verified;
+    } catch (error) {
+      throw new Error(messageFrom(error, 'Could not refresh verification status — try again.'));
+    }
+  }, []);
+
   const signOut = useCallback(async () => {
     await firebaseSignOut(auth);
   }, []);
 
-  const value: AuthContextValue = { user, initializing, signUp, signIn, sendPasswordReset, signOut };
+  const value: AuthContextValue = {
+    user,
+    initializing,
+    signUp,
+    signIn,
+    sendPasswordReset,
+    signOut,
+    emailVerified,
+    sendVerificationEmail,
+    refreshVerification,
+  };
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }

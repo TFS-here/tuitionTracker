@@ -29,10 +29,12 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     if (!uid) return;
 
+    let active = true;
     const ref = doc(db, 'users', uid);
     const unsubscribe = onSnapshot(
       ref,
       (snap) => {
+        if (!active) return;
         const data = snap.data();
         if (data?.currencySymbol) {
           // Keep local cache in sync too
@@ -41,11 +43,15 @@ export function SettingsProvider({ children }: { children: React.ReactNode }) {
         }
       },
       (error) => {
+        if (!active) return;
         console.warn('[SettingsContext] listener error', error);
       }
     );
 
-    return unsubscribe;
+    return () => {
+      active = false;
+      unsubscribe();
+    };
   }, [uid]);
 
   const setCurrencySymbol = useCallback(

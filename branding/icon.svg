@@ -1,0 +1,30 @@
+<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="36%" r="80%">
+      <stop offset="0%" stop-color="#16213F"/>
+      <stop offset="100%" stop-color="#0B1120"/>
+    </radialGradient>
+    <filter id="soft" x="-80%" y="-80%" width="260%" height="260%">
+      <feGaussianBlur stdDeviation="70"/>
+    </filter>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="30"/>
+    </filter>
+  </defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>
+  <circle cx="120" cy="110" r="300" fill="#38BDF8" opacity="0.11" filter="url(#soft)"/>
+  <circle cx="920" cy="930" r="320" fill="#A855F7" opacity="0.11" filter="url(#soft)"/>
+  <g fill="rgba(255,255,255,0.055)" stroke="rgba(255,255,255,0.11)" stroke-width="3">
+    <rect x="168" y="168" width="200" height="200" rx="48"/>
+    <rect x="412" y="168" width="200" height="200" rx="48"/>
+    <rect x="168" y="412" width="200" height="200" rx="48"/>
+    <rect x="656" y="412" width="200" height="200" rx="48"/>
+    <rect x="412" y="656" width="200" height="200" rx="48"/>
+    <rect x="656" y="656" width="200" height="200" rx="48"/>
+  </g>
+  <rect x="168" y="656" width="200" height="200" rx="48" fill="#38BDF8" opacity="0.45"/>
+  <rect x="656" y="168" width="200" height="200" rx="48" fill="#38BDF8" opacity="0.9"/>
+  <rect x="412" y="412" width="200" height="200" rx="48" fill="#A855F7" filter="url(#glow)" opacity="0.85"/>
+  <rect x="412" y="412" width="200" height="200" rx="48" fill="#A855F7"/>
+  <polyline points="462,512 500,552 566,472" fill="none" stroke="#F8FAFC" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

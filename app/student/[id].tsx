@@ -1,42 +1,93 @@
-import React, { useMemo } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import React, { useMemo, useState } from 'react';
+import { ActivityIndicator, Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { Calendar } from 'react-native-calendars';
-import Animated, { FadeInDown } from 'react-native-reanimated';
-import GlassCard from '../../components/ui/GlassCard';
+import {
+  Badge,
+  Button,
+  Card,
+  EmptyState,
+  Header,
+  ListRow,
+  Screen,
+  SectionHeader,
+  SplitBar,
+  StatusDot,
+} from '../../components/ui';
 import { useTuition } from '../../context/TuitionContext';
 import { useSettings } from '../../context/SettingsContext';
-import { AttendanceRecord } from '../../types';
-import { isSameMonth, isSameYear, toDateKey } from '../../utils/date';
-import { formatRate, formatSchedule } from '../../utils/format';
+import { useObjections } from '../../context/ObjectionsContext';
+import { AttendanceRecord, Student } from '../../types';
+import {
+  WEEKDAY_SHORT_NAMES,
+  formatTimeLabel,
+  isSameMonth,
+  isSameYear,
+  toDateKey,
+} from '../../utils/date';
+import { formatMoney, formatRate, formatSchedule, formatWeeklySchedule } from '../../utils/format';
 import { computeStudentEarningsForMonth } from '../../utils/earnings';
 import { generateAndShareMonthlyReport } from '../../utils/report';
 import { STATUS_CYCLE_ORDER, STATUS_META, getNextStatus } from '../../utils/attendance';
-import { Colors, Fonts, Radius, Spacing } from '../../constants/theme';
+import { Colors, Fonts, Radius, Spacing, Typography } from '../../constants/theme';
 
 function summarizeAttendance(records: AttendanceRecord[]) {
   const taught = records.filter((a) => a.status === 'taught').length;
-  const skipped = records.filter((a) => a.status === 'skipped').length;
-  const cancelled = records.filter((a) => a.status === 'cancelled').length;
-  return { taught, skipped, cancelled, missing: skipped + cancelled };
+  const studentCancelled = records.filter((a) => a.status === 'studentCancelled').length;
+  const teacherCancelled = records.filter((a) => a.status === 'teacherCancelled').length;
+  const mutualSkipped = records.filter((a) => a.status === 'mutualSkipped').length;
+  return {
+    taught,
+    studentCancelled,
+    teacherCancelled,
+    mutualSkipped,
+    missing: teacherCancelled + mutualSkipped,
+  };
+}
+
+function getNextClassLabel(student: Student): string {
+  if (!student.isActive || student.scheduleDays.length === 0) return '—';
+  const today = new Date();
+  for (let offset = 0; offset < 7; offset += 1) {
+    const candidate = new Date(today.getFullYear(), today.getMonth(), today.getDate() + offset);
+    const weekday = candidate.getDay();
+    if (!student.scheduleDays.includes(weekday)) continue;
+    const time = student.scheduleTimes?.[String(weekday)];
+    if (offset === 0) return time ? formatTimeLabel(time) : 'Today';
+    return WEEKDAY_SHORT_NAMES[weekday];
+  }
+  return '—';
 }
 
 export default function StudentDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
-  const [viewedMonth, setViewedMonth] = React.useState(() => new Date());
+  const [viewedMonth, setViewedMonth] = useState(() => new Date());
+  const [exportingMonthlyReport, setExportingMonthlyReport] = useState(false);
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const { students, attendance, loading, setAttendanceStatus, clearAttendanceStatus, removeStudent, updateStudent } =
-    useTuition();
+  const {
+    students,
+    attendance,
+    loading,
+    setAttendanceStatus,
+    clearAttendanceStatus,
+    removeStudent,
+    updateStudent,
+    revokeViewerAccess,
+  } = useTuition();
   const { currencySymbol } = useSettings();
+  const { objections } = useObjections();
 
   const student = students.find((s) => s.id === id);
 
   const studentAttendance = useMemo(
     () => attendance.filter((a) => a.studentId === id),
     [attendance, id]
+  );
+
+  const studentObjectionCount = useMemo(
+    () => objections.filter((item) => item.studentId === id).length,
+    [objections, id]
   );
 
   const attendanceByDate = useMemo(() => {
@@ -61,51 +112,93 @@ export default function StudentDetailScreen() {
     };
   }, [studentAttendance]);
 
+  const todayKey = toDateKey(new Date());
+
   const markedDates = useMemo(() => {
     const marks: Record<string, any> = {};
     studentAttendance.forEach((record) => {
       const meta = STATUS_META[record.status];
+      const isToday = record.date === todayKey;
       marks[record.date] = {
+        marked: true,
+        dotColor: meta.color,
         customStyles: {
           container: {
-            backgroundColor: meta.dim,
-            borderRadius: 10,
-            borderWidth: 1,
-            borderColor: meta.color,
+            borderRadius: Radius.sm,
+            borderWidth: isToday ? 1 : 0,
+            borderColor: isToday ? Colors.primary : 'transparent',
+            backgroundColor: 'transparent',
           },
           text: {
-            color: meta.color,
-            fontFamily: Fonts.semibold,
+            color: Colors.textPrimary,
+            fontFamily: Fonts.medium,
           },
         },
       };
     });
+
+    if (!marks[todayKey]) {
+      marks[todayKey] = {
+        customStyles: {
+          container: {
+            borderRadius: Radius.sm,
+            borderWidth: 1,
+            borderColor: Colors.primary,
+            backgroundColor: 'transparent',
+          },
+          text: {
+            color: Colors.textPrimary,
+            fontFamily: Fonts.semibold,
+          },
+        },
+      };
+    }
+
     return marks;
-  }, [studentAttendance]);
+  }, [studentAttendance, todayKey]);
+
+  const thisMonthEarnings = useMemo(() => {
+    if (!student) return 0;
+    const now = new Date();
+    return computeStudentEarningsForMonth(student, studentAttendance, now.getFullYear(), now.getMonth());
+  }, [student, studentAttendance]);
+
+  const attendancePercent = useMemo(() => {
+    const m = historyStats.month;
+    const total = m.taught + m.studentCancelled + m.teacherCancelled + m.mutualSkipped;
+    if (total === 0) return '—';
+    return `${Math.round(((m.taught + m.studentCancelled) / total) * 100)}%`;
+  }, [historyStats.month]);
 
   if (!loading && !student) {
     return (
-      <View style={[styles.container, styles.centered]}>
-        <Text style={styles.notFoundText}>Student not found.</Text>
-        <Pressable onPress={() => router.back()} style={styles.backLink}>
-          <Text style={styles.backLinkText}>Go back</Text>
-        </Pressable>
-      </View>
+      <Screen safeBottom>
+        <Header title="Student" onBack={() => router.back()} />
+        <Card padded={false}>
+          <EmptyState
+            icon="person-outline"
+            title="Student not found"
+            subtitle="This student record may have been removed."
+            actionLabel="Go back"
+            onActionPress={() => router.back()}
+          />
+        </Card>
+      </Screen>
     );
   }
 
   if (loading || !student) {
     return (
-      <View style={[styles.container, styles.centered]}>
+      <Screen animate={false} contentContainerStyle={styles.centered}>
+        <ActivityIndicator size="small" color={Colors.textTertiary} />
         <Text style={styles.loadingText}>Loading…</Text>
-      </View>
+      </Screen>
     );
   }
 
   const handleDayPress = (day: { dateString: string }) => {
     const existing = attendanceByDate[day.dateString];
-    const nextStatus = getNextStatus(existing?.status);
-    setAttendanceStatus(student.id, day.dateString, nextStatus);
+    setAttendanceStatus(student.id, day.dateString, getNextStatus(existing?.status));
   };
 
   const handleDayLongPress = (day: { dateString: string }) => {
@@ -137,7 +230,8 @@ export default function StudentDetailScreen() {
   };
 
   const handleGenerateReport = async () => {
-    if (!student) return;
+    if (exportingMonthlyReport) return;
+    setExportingMonthlyReport(true);
     try {
       const amountDue = computeStudentEarningsForMonth(
         student,
@@ -145,185 +239,295 @@ export default function StudentDetailScreen() {
         viewedMonth.getFullYear(),
         viewedMonth.getMonth()
       );
-      await generateAndShareMonthlyReport(student, viewedMonth, studentAttendance, amountDue, currencySymbol);
+      await generateAndShareMonthlyReport(
+        student,
+        viewedMonth,
+        studentAttendance,
+        amountDue,
+        currencySymbol
+      );
     } catch (error) {
       console.error('Report error:', error);
-      Alert.alert('Error', 'Could not generate report. Please try again.');
+      Alert.alert(
+        'Export failed',
+        error instanceof Error && error.message
+          ? error.message
+          : 'Could not generate report. Please try again.'
+      );
+    } finally {
+      setExportingMonthlyReport(false);
     }
   };
 
+  const handleRevokeShare = () => {
+    if (!student.viewerEmail) return;
+    Alert.alert(
+      'Stop sharing?',
+      `${student.viewerEmail} will immediately lose access to ${student.name}'s record.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Stop sharing',
+          style: 'destructive',
+          onPress: async () => {
+            try {
+              await revokeViewerAccess(student.id);
+            } catch (error) {
+              Alert.alert(
+                'Could not revoke',
+                error instanceof Error ? error.message : 'Please try again.'
+              );
+            }
+          },
+        },
+      ]
+    );
+  };
+
+  const scheduleMeta = [
+    student.subject,
+    formatRate(student, currencySymbol),
+    formatSchedule(student) || null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+
+  const weeklySchedule = formatWeeklySchedule(student);
+
   return (
-    <View style={styles.container}>
-      <View pointerEvents="none" style={[styles.glow, styles.glowPurple]} />
-      <View pointerEvents="none" style={[styles.glow, styles.glowBlue]} />
-
-      <ScrollView
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingTop: insets.top + Spacing.sm, paddingBottom: 140 },
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
-        <Animated.View entering={FadeInDown.duration(400)} style={styles.header}>
-          <Pressable onPress={() => router.back()} hitSlop={12} style={styles.iconButton}>
-            <Ionicons name="chevron-back" size={20} color={Colors.textPrimary} />
-          </Pressable>
-
-          <View style={styles.headerCenter}>
-            <Text style={styles.headerName} numberOfLines={1}>
-              {student.name}
-            </Text>
-            <Text style={styles.headerMeta}>
-              {student.subject} · {formatRate(student, currencySymbol)}
-              {formatSchedule(student) ? ` · ${formatSchedule(student)}` : ''}
-            </Text>
-          </View>
-
+    <Screen scroll safeBottom bottomPadding={Spacing.xxl}>
+      <Header
+        title={student.name}
+        subtitle={scheduleMeta}
+        serif
+        onBack={() => router.back()}
+        rightAction={
           <Pressable
-            onPress={() => router.push({ pathname: '/modals/student-form', params: { id: student.id } })}
-            hitSlop={12}
-            style={styles.iconButton}
+            onPress={() =>
+              router.push({ pathname: '/modals/student-form', params: { id: student.id } })
+            }
+            accessibilityRole="button"
+            accessibilityLabel="Edit student"
+            hitSlop={6}
+            style={({ pressed }) => [styles.iconButton, pressed && styles.iconButtonPressed]}
           >
-            <Ionicons name="pencil" size={16} color={Colors.textSecondary} />
+            <Ionicons name="pencil-outline" size={18} color={Colors.textPrimary} />
           </Pressable>
-        </Animated.View>
+        }
+      />
 
-        <Animated.View entering={FadeInDown.delay(40).springify().damping(16)}>
-          <GlassCard onPress={handleTogglePause} style={styles.statusCard}>
-            <View style={styles.statusRow}>
-              <View
-                style={[
-                  styles.statusIconBadge,
-                  { backgroundColor: student.isActive ? Colors.successDim : Colors.warningDim },
-                ]}
-              >
-                <Ionicons
-                  name={student.isActive ? 'play' : 'pause'}
-                  size={16}
-                  color={student.isActive ? Colors.success : Colors.warning}
-                />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.statusTitle}>{student.isActive ? 'Active Tuition' : 'Paused'}</Text>
-                <Text style={styles.statusSubtitle}>
-                  {student.isActive ? 'Tap to pause this tuition' : 'Tap to resume this tuition'}
-                </Text>
-              </View>
-            </View>
-          </GlassCard>
-        </Animated.View>
+      {weeklySchedule ? <Text style={styles.scheduleLine}>{weeklySchedule}</Text> : null}
 
-        <Animated.View entering={FadeInDown.delay(80).springify().damping(16)} style={styles.statPillRow}>
-          <StatPill color={Colors.success} label="Taught" value={historyStats.month.taught} />
-          <StatPill color={Colors.warning} label="Skipped" value={historyStats.month.skipped} />
-          <StatPill color={Colors.danger} label="Cancelled" value={historyStats.month.cancelled} />
-        </Animated.View>
+      <Card padded={false} style={styles.sectionGap}>
+        <View style={styles.stripRow}>
+          <View style={styles.stripCell}>
+            <Text style={styles.statValue}>{formatMoney(thisMonthEarnings, currencySymbol)}</Text>
+            <Text style={styles.statLabel}>This month</Text>
+          </View>
+          <View style={[styles.stripCell, styles.stripBorder]}>
+            <Text style={styles.statValue}>{attendancePercent}</Text>
+            <Text style={styles.statLabel}>Attendance</Text>
+          </View>
+          <View style={[styles.stripCell, styles.stripBorder]}>
+            <Text style={styles.statValue} numberOfLines={1}>
+              {getNextClassLabel(student)}
+            </Text>
+            <Text style={styles.statLabel}>Next class</Text>
+          </View>
+        </View>
+        <View style={styles.mixBarWrap}>
+          <SplitBar
+            height={5}
+            segments={[
+              { value: historyStats.month.taught, color: Colors.statusTaught },
+              { value: historyStats.month.studentCancelled, color: Colors.statusStudentCancelled },
+              { value: historyStats.month.teacherCancelled, color: Colors.statusTeacherCancelled },
+              { value: historyStats.month.mutualSkipped, color: Colors.statusMutualSkipped },
+            ]}
+          />
+        </View>
+      </Card>
 
-        <Animated.View entering={FadeInDown.delay(120).springify().damping(16)}>
-          <GlassCard style={styles.historyCard}>
-            <Text style={styles.historyTitle}>ATTENDANCE HISTORY</Text>
-            <HistoryRow label="This Month" taught={historyStats.month.taught} missing={historyStats.month.missing} />
-            <View style={styles.historyDivider} />
-            <HistoryRow label="This Year" taught={historyStats.year.taught} missing={historyStats.year.missing} />
-            <View style={styles.historyDivider} />
-            <HistoryRow label="Lifetime" taught={historyStats.lifetime.taught} missing={historyStats.lifetime.missing} />
-          </GlassCard>
-        </Animated.View>
-
-        <Animated.View entering={FadeInDown.delay(180).springify().damping(16)}>
-          <GlassCard padded={false} style={styles.calendarCard}>
-            <View style={styles.calendarInner}>
-              <Calendar
-                current={toDateKey(viewedMonth)}
-                onMonthChange={(month) => {
-                  setViewedMonth(new Date(month.year, month.month - 1, 1));
-                }}
-                markingType="custom"
-                markedDates={markedDates}
-                onDayPress={handleDayPress}
-                onDayLongPress={handleDayLongPress}
-                theme={{
-                  backgroundColor: 'transparent',
-                  calendarBackground: 'transparent',
-                  textSectionTitleColor: Colors.textMuted,
-                  dayTextColor: Colors.textPrimary,
-                  textDisabledColor: Colors.textMuted,
-                  todayTextColor: Colors.secondary,
-                  monthTextColor: Colors.textPrimary,
-                  arrowColor: Colors.primary,
-                  textDayFontFamily: Fonts.medium,
-                  textMonthFontFamily: Fonts.displaySemibold,
-                  textDayHeaderFontFamily: Fonts.semibold,
-                  textDayFontSize: 14,
-                  textMonthFontSize: 16,
-                  textDayHeaderFontSize: 11,
-                }}
-              />
-            </View>
-          </GlassCard>
-        </Animated.View>
-
-        <Animated.View entering={FadeInDown.delay(220)} style={styles.legend}>
+      <Card padded={false} style={styles.sectionGap}>
+        <Calendar
+          current={toDateKey(viewedMonth)}
+          onMonthChange={(month) => {
+            setViewedMonth(new Date(month.year, month.month - 1, 1));
+          }}
+          markingType="custom"
+          markedDates={markedDates}
+          onDayPress={handleDayPress}
+          onDayLongPress={handleDayLongPress}
+          style={styles.calendar}
+          theme={{
+            backgroundColor: 'transparent',
+            calendarBackground: 'transparent',
+            textSectionTitleColor: Colors.textTertiary,
+            dayTextColor: Colors.textPrimary,
+            textDisabledColor: Colors.textTertiary,
+            todayTextColor: Colors.primary,
+            monthTextColor: Colors.textPrimary,
+            arrowColor: Colors.textSecondary,
+            textDayFontFamily: Fonts.regular,
+            textMonthFontFamily: Fonts.semibold,
+            textDayHeaderFontFamily: Fonts.medium,
+            textDayFontSize: 14,
+            textMonthFontSize: 15,
+            textDayHeaderFontSize: 12,
+          }}
+        />
+        <View style={styles.legend}>
           {STATUS_CYCLE_ORDER.map((status) => (
             <View key={status} style={styles.legendItem}>
-              <View style={[styles.legendDot, { backgroundColor: STATUS_META[status].color }]} />
+              <StatusDot color={STATUS_META[status].color} size={8} />
               <Text style={styles.legendText}>{STATUS_META[status].label}</Text>
             </View>
           ))}
-        </Animated.View>
-
-        <Text style={styles.hint}>Tap a date to cycle status · long-press to clear</Text>
-
-        <Animated.View entering={FadeInDown.delay(260).springify().damping(16)}>
-          <GlassCard onPress={handleGenerateReport} style={styles.reportButtonCard}>
-            <View style={styles.reportButtonRow}>
-              <View style={styles.reportButtonIconBadge}>
-                <Ionicons name="document-text" size={18} color={Colors.primary} />
-              </View>
-              <View style={{ flex: 1 }}>
-                <Text style={styles.reportButtonLabel}>Monthly Report</Text>
-                <Text style={styles.reportButtonSub}>
-                  {viewedMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
-                </Text>
-              </View>
-              <View style={styles.reportButtonAction}>
-                <Text style={styles.reportButtonActionText}>Generate</Text>
-                <Ionicons name="chevron-forward" size={16} color={Colors.textMuted} />
-              </View>
-            </View>
-          </GlassCard>
-        </Animated.View>
-
-        <Pressable onPress={handleDelete} hitSlop={8} style={styles.deleteLink}>
-          <Text style={styles.deleteLinkText}>Remove this tuition</Text>
-        </Pressable>
-      </ScrollView>
-    </View>
-  );
-}
-
-function StatPill({ color, label, value }: { color: string; label: string; value: number }) {
-  return (
-    <View style={styles.statPill}>
-      <View style={[styles.statPillDot, { backgroundColor: color }]} />
-      <Text style={styles.statPillValue}>{value}</Text>
-      <Text style={styles.statPillLabel}>{label}</Text>
-    </View>
-  );
-}
-
-function HistoryRow({ label, taught, missing }: { label: string; taught: number; missing: number }) {
-  return (
-    <View style={styles.historyRow}>
-      <Text style={styles.historyLabel}>{label}</Text>
-      <View style={styles.historyNumbers}>
-        <View style={styles.historyStat}>
-          <Text style={[styles.historyValue, { color: Colors.success }]}>{taught}</Text>
-          <Text style={styles.historyStatLabel}>Taught</Text>
         </View>
-        <View style={styles.historyStat}>
-          <Text style={[styles.historyValue, { color: Colors.warning }]}>{missing}</Text>
-          <Text style={styles.historyStatLabel}>Missing</Text>
+        <Text style={styles.calendarHint}>Tap a date to cycle status · long-press to clear</Text>
+      </Card>
+
+      <SectionHeader title="Attendance history" />
+      <Card padded={false} style={styles.sectionGap}>
+        <HistoryRow
+          label="This month"
+          taught={historyStats.month.taught}
+          studentCancelled={historyStats.month.studentCancelled}
+          missing={historyStats.month.missing}
+          divider
+        />
+        <HistoryRow
+          label="This year"
+          taught={historyStats.year.taught}
+          studentCancelled={historyStats.year.studentCancelled}
+          missing={historyStats.year.missing}
+          divider
+        />
+        <HistoryRow
+          label="Lifetime"
+          taught={historyStats.lifetime.taught}
+          studentCancelled={historyStats.lifetime.studentCancelled}
+          missing={historyStats.lifetime.missing}
+        />
+      </Card>
+
+      <SectionHeader title="Reports" />
+      <Card padded={false} style={styles.sectionGap}>
+        <ListRow
+          leading={<Ionicons name="download-outline" size={18} color={Colors.textSecondary} />}
+          title={exportingMonthlyReport ? 'Preparing monthly PDF…' : 'Download monthly PDF'}
+          subtitle={viewedMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}
+          showChevron={!exportingMonthlyReport}
+          divider
+          disabled={exportingMonthlyReport}
+          onPress={handleGenerateReport}
+        />
+        <ListRow
+          leading={<Ionicons name="document-text-outline" size={18} color={Colors.textSecondary} />}
+          title="Yearly report"
+          showChevron
+          divider
+          onPress={() =>
+            router.push({ pathname: '/reports', params: { studentId: student.id, view: 'year' } })
+          }
+        />
+        <ListRow
+          leading={<Ionicons name="time-outline" size={18} color={Colors.textSecondary} />}
+          title="Lifetime report"
+          showChevron
+          onPress={() =>
+            router.push({
+              pathname: '/reports',
+              params: { studentId: student.id, view: 'lifetime' },
+            })
+          }
+        />
+      </Card>
+
+      <SectionHeader title="Status & access" />
+      <Card padded={false} style={styles.sectionGap}>
+        <ListRow
+          leading={
+            <Ionicons
+              name={student.isActive ? 'pause-circle-outline' : 'play-circle-outline'}
+              size={18}
+              color={Colors.textSecondary}
+            />
+          }
+          title={student.isActive ? 'Active tuition' : 'Paused tuition'}
+          subtitle={student.isActive ? 'Tap to pause this tuition' : 'Tap to resume this tuition'}
+          trailing={
+            <Badge
+              label={student.isActive ? 'Active' : 'Paused'}
+              color={student.isActive ? Colors.statusTaught : Colors.statusMutualSkipped}
+            />
+          }
+          divider={Boolean(student.viewerEmail || studentObjectionCount > 0)}
+          onPress={handleTogglePause}
+        />
+        {student.viewerEmail ? (
+          <ListRow
+            leading={<Ionicons name="share-outline" size={18} color={Colors.textSecondary} />}
+            title="Shared access"
+            subtitle={student.viewerEmail}
+            trailing={
+              <Pressable onPress={handleRevokeShare} hitSlop={8}>
+                <Text style={styles.stopShareText}>Stop</Text>
+              </Pressable>
+            }
+            divider={studentObjectionCount > 0}
+          />
+        ) : null}
+        {studentObjectionCount > 0 ? (
+          <ListRow
+            leading={<Ionicons name="chatbubbles-outline" size={18} color={Colors.textSecondary} />}
+            title="Objections"
+            subtitle={`${studentObjectionCount} ${studentObjectionCount === 1 ? 'thread' : 'threads'} for this student`}
+            showChevron
+            onPress={() =>
+              router.push({ pathname: '/objections', params: { studentId: student.id } })
+            }
+          />
+        ) : null}
+      </Card>
+
+      <Button title="Remove this tuition" variant="danger" onPress={handleDelete} />
+    </Screen>
+  );
+}
+
+function HistoryRow({
+  label,
+  taught,
+  studentCancelled,
+  missing,
+  divider = false,
+}: {
+  label: string;
+  taught: number;
+  studentCancelled: number;
+  missing: number;
+  divider?: boolean;
+}) {
+  return (
+    <View style={[styles.historyRow, divider && styles.historyDivider]}>
+      <Text style={styles.historyLabel}>{label}</Text>
+      <View style={styles.historyMetrics}>
+        <View style={styles.historyMetric}>
+          <Text style={[styles.historyValue, { color: Colors.statusTaught }]}>{taught}</Text>
+          <Text style={styles.historyMeta}>Taught</Text>
+        </View>
+        <View style={styles.historyMetric}>
+          <Text style={[styles.historyValue, { color: Colors.statusStudentCancelled }]}>
+            {studentCancelled}
+          </Text>
+          <Text style={styles.historyMeta}>SC</Text>
+        </View>
+        <View style={styles.historyMetric}>
+          <Text style={[styles.historyValue, { color: Colors.statusTeacherCancelled }]}>
+            {missing}
+          </Text>
+          <Text style={styles.historyMeta}>Due</Text>
         </View>
       </View>
     </View>
@@ -331,264 +535,128 @@ function HistoryRow({ label, taught, missing }: { label: string; taught: number;
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.background,
-  },
   centered: {
     alignItems: 'center',
     justifyContent: 'center',
-    gap: Spacing.md,
+    gap: Spacing.sm,
   },
   loadingText: {
-    color: Colors.textSecondary,
-    fontFamily: Fonts.medium,
-  },
-  notFoundText: {
-    color: Colors.textPrimary,
-    fontFamily: Fonts.semibold,
-    fontSize: 16,
-  },
-  backLink: {
-    paddingHorizontal: Spacing.md,
-    paddingVertical: Spacing.sm,
-  },
-  backLinkText: {
-    color: Colors.primary,
-    fontFamily: Fonts.semibold,
-  },
-  glow: {
-    position: 'absolute',
-    width: 260,
-    height: 260,
-    borderRadius: 130,
-    opacity: 0.14,
-  },
-  glowPurple: {
-    backgroundColor: Colors.primary,
-    top: -60,
-    right: -90,
-  },
-  glowBlue: {
-    backgroundColor: Colors.secondary,
-    top: 340,
-    left: -100,
-  },
-  scrollContent: {
-    paddingHorizontal: Spacing.lg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: Spacing.lg,
+    ...Typography.caption,
+    color: Colors.textTertiary,
   },
   iconButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
+    width: 40,
+    height: 40,
+    borderRadius: Radius.md,
     backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
-  headerCenter: {
+  iconButtonPressed: {
+    backgroundColor: Colors.surfaceElevated,
+  },
+  scheduleLine: {
+    ...Typography.caption,
+    color: Colors.textTertiary,
+    marginTop: -Spacing.sm,
+    marginBottom: Spacing.md,
+  },
+  stripRow: {
+    flexDirection: 'row',
+  },
+  stripCell: {
     flex: 1,
-    alignItems: 'center',
-    paddingHorizontal: Spacing.sm,
+    paddingVertical: Spacing.md + 2,
+    paddingHorizontal: Spacing.md,
   },
-  headerName: {
+  stripBorder: {
+    borderLeftWidth: 1,
+    borderLeftColor: Colors.borderSubtle,
+  },
+  mixBarWrap: {
+    paddingHorizontal: Spacing.md,
+    paddingBottom: Spacing.md,
+  },
+  statValue: {
+    fontFamily: Fonts.monoMedium,
+    fontSize: 15,
+    lineHeight: 20,
     color: Colors.textPrimary,
-    fontSize: 18,
-    fontFamily: Fonts.displayBold,
+    fontVariant: ['tabular-nums'],
   },
-  headerMeta: {
-    color: Colors.textSecondary,
-    fontSize: 12,
-    fontFamily: Fonts.regular,
+  statLabel: {
+    ...Typography.micro,
     marginTop: 2,
   },
-  statusCard: {
-    marginBottom: Spacing.md,
-    paddingVertical: 14,
+  sectionGap: {
+    marginBottom: Spacing.xl,
   },
-  statusRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-  },
-  statusIconBadge: {
-    width: 34,
-    height: 34,
-    borderRadius: 10,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  statusTitle: {
-    color: Colors.textPrimary,
-    fontFamily: Fonts.semibold,
-    fontSize: 14,
-  },
-  statusSubtitle: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    marginTop: 1,
-  },
-  statPillRow: {
-    flexDirection: 'row',
-    gap: Spacing.sm,
-    marginBottom: Spacing.md,
-  },
-  statPill: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radius.md,
-    paddingVertical: 10,
-    paddingHorizontal: 10,
-  },
-  statPillDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  statPillValue: {
-    color: Colors.textPrimary,
-    fontFamily: Fonts.displayBold,
-    fontSize: 14,
-  },
-  statPillLabel: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.medium,
-    fontSize: 11,
-  },
-  calendarCard: {
-    marginBottom: Spacing.md,
-  },
-  historyCard: {
-    marginBottom: Spacing.md,
-  },
-  historyTitle: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.semibold,
-    fontSize: 11,
-    letterSpacing: 0.8,
-    marginBottom: 4,
-  },
-  historyRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    paddingVertical: 10,
-  },
-  historyLabel: {
-    color: Colors.textPrimary,
-    fontFamily: Fonts.medium,
-    fontSize: 13,
-  },
-  historyNumbers: {
-    flexDirection: 'row',
-    gap: Spacing.lg,
-  },
-  historyStat: {
-    alignItems: 'flex-end',
-    minWidth: 52,
-  },
-  historyValue: {
-    fontFamily: Fonts.displayBold,
-    fontSize: 16,
-  },
-  historyStatLabel: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.medium,
-    fontSize: 10,
-    marginTop: 1,
-  },
-  historyDivider: {
-    height: 1,
-    backgroundColor: Colors.border,
-  },
-  calendarInner: {
-    padding: 10,
+  calendar: {
+    paddingHorizontal: Spacing.xs,
+    paddingTop: Spacing.xs,
   },
   legend: {
     flexDirection: 'row',
-    justifyContent: 'center',
-    gap: Spacing.lg,
-    marginBottom: Spacing.sm,
+    flexWrap: 'wrap',
+    gap: Spacing.md,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: Colors.borderSubtle,
   },
   legendItem: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-  },
-  legendDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
+    gap: Spacing.xs + 2,
   },
   legendText: {
+    ...Typography.micro,
     color: Colors.textSecondary,
-    fontFamily: Fonts.medium,
-    fontSize: 12,
   },
-  hint: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    textAlign: 'center',
+  calendarHint: {
+    ...Typography.micro,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.sm,
+    paddingBottom: Spacing.md,
   },
-  reportButtonCard: {
-    marginTop: Spacing.xl,
-  },
-  reportButtonRow: {
+  historyRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: Spacing.md,
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.md + 2,
   },
-  reportButtonIconBadge: {
-    width: 38,
-    height: 38,
-    borderRadius: 12,
-    backgroundColor: Colors.primaryDim,
-    alignItems: 'center',
-    justifyContent: 'center',
+  historyDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.borderSubtle,
   },
-  reportButtonLabel: {
-    color: Colors.textPrimary,
+  historyLabel: {
+    ...Typography.bodyMedium,
+    fontSize: 14,
+  },
+  historyMetrics: {
+    flexDirection: 'row',
+    gap: Spacing.lg,
+  },
+  historyMetric: {
+    alignItems: 'flex-end',
+    minWidth: 36,
+  },
+  historyValue: {
     fontFamily: Fonts.semibold,
     fontSize: 15,
+    lineHeight: 20,
+    fontVariant: ['tabular-nums'],
   },
-  reportButtonSub: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.medium,
-    fontSize: 12,
-    marginTop: 2,
+  historyMeta: {
+    ...Typography.micro,
   },
-  reportButtonAction: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 2,
-  },
-  reportButtonActionText: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.medium,
-    fontSize: 12,
-  },
-  deleteLink: {
-    alignItems: 'center',
-    marginTop: Spacing.xl,
-    paddingVertical: Spacing.sm,
-  },
-  deleteLinkText: {
-    color: Colors.textMuted,
+  stopShareText: {
     fontFamily: Fonts.medium,
     fontSize: 13,
-    textDecorationLine: 'underline',
+    lineHeight: 18,
+    color: Colors.statusTeacherCancelled,
   },
 });

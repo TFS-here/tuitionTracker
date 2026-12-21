@@ -1,50 +1,51 @@
 import React, { useEffect, useState } from 'react';
-import { Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { updateProfile } from 'firebase/auth';
 import { doc, onSnapshot, setDoc } from 'firebase/firestore';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useRouter } from 'expo-router';
-import Animated, { FadeInDown } from 'react-native-reanimated';
-import GlassCard from '../../components/ui/GlassCard';
-import GlassInput from '../../components/ui/GlassInput';
+import {
+  Avatar,
+  Button,
+  Card,
+  Header,
+  Input,
+  ListRow,
+  Screen,
+  SectionHeader,
+} from '../../components/ui';
 import { useAuth } from '../../context/AuthContext';
 import { useSettings } from '../../context/SettingsContext';
+import { useRole } from '../../context/RoleContext';
 import { db } from '../../config/firebase';
-import { Colors, Fonts, Radius, Spacing } from '../../constants/theme';
+import { Colors, Fonts, Radius, Spacing, Typography } from '../../constants/theme';
 
 const COMMON_CURRENCIES = ['$', '€', '£', '₹', '৳', '¥'];
 
 export default function ProfileScreen() {
-  const insets = useSafeAreaInsets();
   const router = useRouter();
   const { user, signOut } = useAuth();
   const { currencySymbol, setCurrencySymbol } = useSettings();
+  const { clearRole } = useRole();
+
   const [currencyPickerOpen, setCurrencyPickerOpen] = useState(false);
 
-  // Kept as its own state rather than reading user.displayName directly —
-  // updateProfile() mutates the existing Firebase User object's fields
-  // instead of handing back a new object, so React has no reference change
-  // to notice and re-render on. Local state sidesteps that entirely.
   const [name, setName] = useState(user?.displayName ?? '');
   const [draftName, setDraftName] = useState(name);
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  // Phone number — stored in Firestore user doc
   const [phone, setPhone] = useState('');
   const [draftPhone, setDraftPhone] = useState('');
   const [editingPhone, setEditingPhone] = useState(false);
   const [savingPhone, setSavingPhone] = useState(false);
 
-  // Boot from local cache immediately (prevents flash/disappear on reload)
   useEffect(() => {
-    // Use !== null so an empty string '' is still a valid cached value
-    AsyncStorage.getItem('profile_phone').then(cached => {
+    AsyncStorage.getItem('profile_phone').then((cached) => {
       if (cached !== null) setPhone(cached);
     });
-    AsyncStorage.getItem('profile_name').then(cached => {
+    AsyncStorage.getItem('profile_name').then((cached) => {
       if (cached !== null) setName(cached);
     });
   }, []);
@@ -56,8 +57,6 @@ export default function ProfileScreen() {
       (snap) => {
         if (snap.exists()) {
           const data = snap.data();
-          // Only update phone if Firestore has a non-empty value —
-          // avoids overwriting local cache with a stale empty Firestore field
           if (data?.phone) {
             setPhone(data.phone);
             AsyncStorage.setItem('profile_phone', data.phone).catch(() => {});
@@ -75,7 +74,6 @@ export default function ProfileScreen() {
     return unsub;
   }, [user]);
 
-  const initial = (name || user?.email || '?').charAt(0).toUpperCase();
   const memberSince = user?.metadata?.creationTime
     ? new Date(user.metadata.creationTime).toLocaleDateString('en-US', {
         month: 'long',
@@ -83,7 +81,7 @@ export default function ProfileScreen() {
       })
     : null;
 
-  const startEditing = () => {
+  const startEditingName = () => {
     setDraftName(name);
     setEditing(true);
   };
@@ -93,12 +91,8 @@ export default function ProfileScreen() {
     setSaving(true);
     try {
       const trimmed = draftName.trim();
-      // Optimistic update
       setName(trimmed);
-      // Write to AsyncStorage cache first (survives offline)
       await AsyncStorage.setItem('profile_name', trimmed);
-      // Write to both Firebase Auth and Firestore — await so Firestore definitely
-      // has the data on the next reload
       await Promise.all([
         updateProfile(user, { displayName: trimmed || null }),
         setDoc(doc(db, 'users', user.uid), { displayName: trimmed }, { merge: true }),
@@ -116,11 +110,8 @@ export default function ProfileScreen() {
     setSavingPhone(true);
     try {
       const trimmed = draftPhone.trim();
-      // Optimistic update
       setPhone(trimmed);
-      // Write to AsyncStorage first (survives offline)
       await AsyncStorage.setItem('profile_phone', trimmed);
-      // Await Firestore so data is there on next reload
       await setDoc(doc(db, 'users', user.uid), { phone: trimmed }, { merge: true });
     } catch {
       Alert.alert('Could not save', 'Try updating your phone number again.');
@@ -130,330 +121,288 @@ export default function ProfileScreen() {
     }
   };
 
-  const handleChangePassword = () => {
-    router.push('/forgot-password');
-  };
-
   const handleSignOut = () => {
     Alert.alert('Sign out?', "You'll need your email again to sign back in.", [
       { text: 'Cancel', style: 'cancel' },
-      { text: 'Sign Out', style: 'destructive', onPress: () => signOut() },
+      { text: 'Sign out', style: 'destructive', onPress: () => signOut() },
     ]);
   };
 
   return (
-    <View style={styles.container}>
-      <View pointerEvents="none" style={[styles.glow, styles.glowPurple]} />
-      <View pointerEvents="none" style={[styles.glow, styles.glowBlue]} />
+    <Screen scroll bottomPadding={Spacing.xxl}>
+      <Header title="Profile" serif />
 
-      <ScrollView
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingTop: insets.top + Spacing.md, paddingBottom: 140 },
-        ]}
-        showsVerticalScrollIndicator={false}
-        keyboardShouldPersistTaps="handled"
-      >
-        <Text style={styles.title}>Profile</Text>
-
-        {user ? (
-          <Animated.View entering={FadeInDown.delay(80).springify().damping(16)}>
-            <GlassCard style={styles.profileCard}>
-              <View style={styles.avatar}>
-                <Text style={styles.avatarText}>{initial}</Text>
-              </View>
-
-              {editing ? (
-                <View style={styles.editRow}>
-                  <GlassInput
-                    value={draftName}
-                    onChangeText={setDraftName}
-                    placeholder="Your name"
-                    placeholderTextColor={Colors.textMuted}
-                    autoFocus
-                    autoCapitalize="words"
-                    returnKeyType="done"
-                    onSubmitEditing={handleSaveName}
-                    style={styles.editInput}
-                  />
-                  <Pressable onPress={handleSaveName} disabled={saving} style={styles.saveButton} hitSlop={8}>
-                    <Ionicons name="checkmark" size={18} color={Colors.success} />
-                  </Pressable>
-                </View>
-              ) : (
-                <Pressable onPress={startEditing} style={styles.nameRow} hitSlop={8}>
-                  <Text style={styles.name}>{name || 'Add your name'}</Text>
-                  <Ionicons name="pencil" size={13} color={Colors.textMuted} />
-                </Pressable>
-              )}
-
-              <Text style={styles.email}>{user.email}</Text>
-              {memberSince && <Text style={styles.memberSince}>Member since {memberSince}</Text>}
-            </GlassCard>
-          </Animated.View>
-        ) : (
-          <Animated.View entering={FadeInDown.delay(80).springify().damping(16)}>
-            <GlassCard style={styles.profileCard}>
-              <View style={styles.avatar}>
-                <Ionicons name="cloud-offline" size={32} color={Colors.primary} />
-              </View>
-              <Text style={styles.name}>Not logged in</Text>
-              <Text style={[styles.subtitle, { textAlign: 'center', marginBottom: Spacing.md, marginTop: 4 }]}>
-                Sign in to backup your data and access it anywhere.
+      {user ? (
+        <Card style={styles.sectionGap}>
+          <View style={styles.identityRow}>
+            <Avatar name={name || user.email || '?'} size={48} />
+            <View style={styles.identityCopy}>
+              <Text style={styles.identityName} numberOfLines={1}>
+                {name || 'Add your name'}
               </Text>
-              <Pressable style={styles.signInButton} onPress={() => router.push('/login')}>
-                <Text style={styles.signInButtonText}>Go to Login</Text>
-              </Pressable>
-            </GlassCard>
-          </Animated.View>
-        )}
-        {user && (
-          <Animated.View entering={FadeInDown.delay(140).springify().damping(16)}>
-            <GlassCard style={styles.prefsCard}>
-              <Text style={styles.prefsTitle}>ACCOUNT</Text>
+              <Text style={styles.identityEmail} numberOfLines={1}>
+                {user.email}
+              </Text>
+              {memberSince ? (
+                <Text style={styles.memberSince}>Member since {memberSince}</Text>
+              ) : null}
+            </View>
+          </View>
+        </Card>
+      ) : (
+        <Card style={styles.sectionGap}>
+          <View style={styles.signedOutHeader}>
+            <Ionicons name="cloud-offline-outline" size={24} color={Colors.textTertiary} />
+            <View style={styles.identityCopy}>
+              <Text style={styles.identityName}>Offline mode</Text>
+              <Text style={styles.identityEmail}>
+                Data is stored on this device. Sign in to sync across devices and share records.
+              </Text>
+            </View>
+          </View>
+          <Button
+            title="Sign in"
+            onPress={() => router.push('/login')}
+            style={styles.signInButton}
+          />
+        </Card>
+      )}
 
-              {/* Phone number row */}
-              <View style={styles.accountRow}>
-                <Ionicons name="call-outline" size={16} color={Colors.textMuted} style={{ marginTop: 1 }} />
-                <View style={{ flex: 1 }}>
-                  {editingPhone ? (
-                    <View style={styles.editRow}>
-                      <GlassInput
-                        value={draftPhone}
-                        onChangeText={setDraftPhone}
-                        placeholder="+880 1234 567890"
-                        placeholderTextColor={Colors.textMuted}
-                        keyboardType="phone-pad"
-                        returnKeyType="done"
-                        onSubmitEditing={handleSavePhone}
-                        style={styles.editInput}
-                      />
-                      <Pressable onPress={handleSavePhone} disabled={savingPhone} style={styles.saveButton} hitSlop={8}>
-                        <Ionicons name="checkmark" size={18} color={Colors.success} />
-                      </Pressable>
-                      <Pressable onPress={() => setEditingPhone(false)} style={[styles.saveButton, { backgroundColor: Colors.dangerDim }]} hitSlop={8}>
-                        <Ionicons name="close" size={16} color={Colors.danger} />
-                      </Pressable>
-                    </View>
-                  ) : (
-                    <Pressable
-                      onPress={() => { setDraftPhone(phone); setEditingPhone(true); }}
-                      style={styles.accountRowPressable}
-                      hitSlop={8}
-                    >
-                      <Text style={phone ? styles.accountRowValue : styles.accountRowPlaceholder}>
-                        {phone || 'Add phone number'}
-                      </Text>
-                      <Ionicons name="pencil" size={12} color={Colors.textMuted} />
-                    </Pressable>
-                  )}
+      {user ? (
+        <>
+          <SectionHeader title="Account" />
+          <Card padded={false} style={styles.sectionGap}>
+            {editing ? (
+              <View style={styles.inlineEditor}>
+                <Input
+                  label="Display name"
+                  value={draftName}
+                  onChangeText={setDraftName}
+                  placeholder="Your name"
+                  autoFocus
+                  autoCapitalize="words"
+                  returnKeyType="done"
+                  onSubmitEditing={handleSaveName}
+                />
+                <View style={styles.editorActions}>
+                  <Button
+                    title="Cancel"
+                    variant="secondary"
+                    onPress={() => setEditing(false)}
+                    fullWidth={false}
+                    style={styles.editorBtn}
+                  />
+                  <Button
+                    title="Save"
+                    onPress={handleSaveName}
+                    loading={saving}
+                    fullWidth={false}
+                    style={styles.editorBtn}
+                  />
                 </View>
               </View>
-
-              <View style={styles.separator} />
-
-              {/* Change password row */}
-              <Pressable style={styles.accountRow} onPress={handleChangePassword} hitSlop={8}>
-                <Ionicons name="key-outline" size={16} color={Colors.textMuted} />
-                <Text style={styles.accountRowValue}>Change Password</Text>
-                <Ionicons name="chevron-forward" size={14} color={Colors.textMuted} />
-              </Pressable>
-            </GlassCard>
-          </Animated.View>
-        )}
-        <Animated.View entering={FadeInDown.delay(120).springify().damping(16)}>
-          <GlassCard style={styles.prefsCard}>
-            <Text style={styles.prefsTitle}>Preferences</Text>
-            <Pressable
-              onPress={() => setCurrencyPickerOpen((open) => !open)}
-              style={styles.prefRow}
-              hitSlop={8}
-            >
-              <Text style={styles.prefLabel}>Currency</Text>
-              <View style={styles.prefValueRow}>
-                <Text style={styles.prefValue}>{currencySymbol}</Text>
-                <Ionicons
-                  name={currencyPickerOpen ? 'chevron-up' : 'chevron-down'}
-                  size={14}
-                  color={Colors.textMuted}
-                />
-              </View>
-            </Pressable>
-
-            {currencyPickerOpen && (
-              <Animated.View entering={FadeInDown.duration(200)} style={styles.currencyRow}>
-                {COMMON_CURRENCIES.map((symbol) => (
-                  <Pressable
-                    key={symbol}
-                    onPress={() => {
-                      setCurrencySymbol(symbol);
-                      setCurrencyPickerOpen(false);
-                    }}
-                    style={[styles.currencyChip, symbol === currencySymbol && styles.currencyChipActive]}
-                  >
-                    <Text
-                      style={[
-                        styles.currencyChipText,
-                        symbol === currencySymbol && styles.currencyChipTextActive,
-                      ]}
-                    >
-                      {symbol}
-                    </Text>
-                  </Pressable>
-                ))}
-              </Animated.View>
+            ) : (
+              <ListRow
+                leading={<Ionicons name="person-outline" size={18} color={Colors.textSecondary} />}
+                title="Display name"
+                subtitle={name || 'Not set'}
+                showChevron
+                divider
+                onPress={startEditingName}
+              />
             )}
-          </GlassCard>
-        </Animated.View>
 
-        {user && (
-          <Animated.View entering={FadeInDown.delay(200).springify().damping(16)}>
-            <GlassCard onPress={handleSignOut} style={styles.signOutCard}>
-              <View style={styles.signOutRow}>
-                <Ionicons name="log-out-outline" size={18} color={Colors.danger} />
-                <Text style={styles.signOutText}>Sign Out</Text>
+            {editingPhone ? (
+              <View style={[styles.inlineEditor, styles.editorDivider]}>
+                <Input
+                  label="Phone number"
+                  value={draftPhone}
+                  onChangeText={setDraftPhone}
+                  placeholder="+880 1234 567890"
+                  keyboardType="phone-pad"
+                  autoFocus
+                  returnKeyType="done"
+                  onSubmitEditing={handleSavePhone}
+                />
+                <View style={styles.editorActions}>
+                  <Button
+                    title="Cancel"
+                    variant="secondary"
+                    onPress={() => setEditingPhone(false)}
+                    fullWidth={false}
+                    style={styles.editorBtn}
+                  />
+                  <Button
+                    title="Save"
+                    onPress={handleSavePhone}
+                    loading={savingPhone}
+                    fullWidth={false}
+                    style={styles.editorBtn}
+                  />
+                </View>
               </View>
-            </GlassCard>
-          </Animated.View>
-        )}
-      </ScrollView>
-    </View>
+            ) : (
+              <ListRow
+                leading={<Ionicons name="call-outline" size={18} color={Colors.textSecondary} />}
+                title="Phone number"
+                subtitle={phone || 'Not set'}
+                showChevron
+                divider
+                onPress={() => {
+                  setDraftPhone(phone);
+                  setEditingPhone(true);
+                }}
+              />
+            )}
+
+            <ListRow
+              leading={<Ionicons name="key-outline" size={18} color={Colors.textSecondary} />}
+              title="Change password"
+              showChevron
+              onPress={() => router.push('/forgot-password')}
+            />
+          </Card>
+        </>
+      ) : null}
+
+      <SectionHeader title="Preferences" />
+      <Card padded={false} style={styles.sectionGap}>
+        <ListRow
+          leading={<Ionicons name="cash-outline" size={18} color={Colors.textSecondary} />}
+          title="Currency"
+          meta={currencySymbol}
+          trailing={
+            <Ionicons
+              name={currencyPickerOpen ? 'chevron-up' : 'chevron-down'}
+              size={16}
+              color={Colors.textTertiary}
+            />
+          }
+          onPress={() => setCurrencyPickerOpen((open) => !open)}
+        />
+        {currencyPickerOpen ? (
+          <View style={styles.currencyRow}>
+            {COMMON_CURRENCIES.map((symbol) => {
+              const active = symbol === currencySymbol;
+              return (
+                <Pressable
+                  key={symbol}
+                  onPress={() => {
+                    setCurrencySymbol(symbol);
+                    setCurrencyPickerOpen(false);
+                  }}
+                  style={[styles.currencyChip, active && styles.currencyChipActive]}
+                >
+                  <Text style={[styles.currencyText, active && styles.currencyTextActive]}>
+                    {symbol}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ) : null}
+      </Card>
+
+      <SectionHeader title="Support" />
+      <Card padded={false} style={styles.sectionGap}>
+        <ListRow
+          leading={<Ionicons name="book-outline" size={18} color={Colors.textSecondary} />}
+          title="App tutorial"
+          subtitle="Students, groups, attendance, payments, and sharing"
+          showChevron
+          divider={Boolean(user)}
+          onPress={() => router.push({ pathname: '/tutorial', params: { role: 'teacher' } })}
+        />
+        {user ? (
+          <ListRow
+            leading={
+              <Ionicons name="swap-horizontal-outline" size={18} color={Colors.textSecondary} />
+            }
+            title="Switch role"
+            subtitle="Change between teacher and student view"
+            showChevron
+            onPress={() => {
+              clearRole();
+              router.replace('/role-select');
+            }}
+          />
+        ) : null}
+      </Card>
+
+      {user ? (
+        <Button title="Sign out" variant="danger" onPress={handleSignOut} />
+      ) : null}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.background,
+  sectionGap: {
+    marginBottom: Spacing.xl,
   },
-  glow: {
-    position: 'absolute',
-    width: 260,
-    height: 260,
-    borderRadius: 130,
-    opacity: 0.14,
-  },
-  glowPurple: {
-    backgroundColor: Colors.primary,
-    top: -60,
-    right: -90,
-  },
-  glowBlue: {
-    backgroundColor: Colors.secondary,
-    top: 320,
-    left: -100,
-  },
-  scrollContent: {
-    paddingHorizontal: Spacing.lg,
-  },
-  title: {
-    color: Colors.textPrimary,
-    fontSize: 26,
-    fontFamily: Fonts.displayBold,
-    marginBottom: Spacing.lg,
-  },
-  profileCard: {
-    alignItems: 'center',
-    marginBottom: Spacing.md,
-    paddingVertical: Spacing.xl,
-  },
-  avatar: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: Colors.primaryDim,
-    borderWidth: 1,
-    borderColor: Colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: Spacing.md,
-  },
-  avatarText: {
-    color: Colors.primary,
-    fontFamily: Fonts.displayBold,
-    fontSize: 28,
-  },
-  nameRow: {
+  identityRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
-    marginBottom: 4,
+    gap: Spacing.md,
   },
-  name: {
-    color: Colors.textPrimary,
+  signedOutHeader: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+    gap: Spacing.md,
+  },
+  identityCopy: {
+    flex: 1,
+  },
+  identityName: {
     fontFamily: Fonts.semibold,
-    fontSize: 17,
+    fontSize: 16,
+    lineHeight: 22,
+    color: Colors.textPrimary,
   },
-  editRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    width: '100%',
-    marginBottom: 4,
-  },
-  editInput: {
-    flex: 1,
-  },
-  saveButton: {
-    width: 40,
-    height: 40,
-    borderRadius: Radius.sm,
-    backgroundColor: Colors.successDim,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  email: {
-    color: Colors.textSecondary,
-    fontFamily: Fonts.regular,
-    fontSize: 13,
-    marginBottom: 2,
+  identityEmail: {
+    ...Typography.caption,
+    marginTop: 2,
   },
   memberSince: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.regular,
-    fontSize: 12,
+    ...Typography.micro,
+    marginTop: 2,
   },
-  prefsCard: {
-    marginBottom: Spacing.md,
+  signInButton: {
+    marginTop: Spacing.lg,
   },
-  prefsTitle: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.semibold,
-    fontSize: 11,
-    letterSpacing: 0.8,
-    marginBottom: Spacing.sm,
+  inlineEditor: {
+    padding: Spacing.lg,
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.borderSubtle,
   },
-  prefRow: {
+  editorDivider: {
+    borderTopWidth: 0,
+  },
+  editorActions: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
+    justifyContent: 'flex-end',
+    gap: Spacing.sm,
+    marginTop: Spacing.md,
   },
-  prefLabel: {
-    color: Colors.textPrimary,
-    fontFamily: Fonts.medium,
-    fontSize: 14,
-  },
-  prefValueRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-  },
-  prefValue: {
-    color: Colors.textSecondary,
-    fontFamily: Fonts.semibold,
-    fontSize: 14,
+  editorBtn: {
+    height: 40,
+    paddingHorizontal: Spacing.lg,
   },
   currencyRow: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    marginTop: Spacing.md,
+    gap: Spacing.sm,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.xs,
+    paddingBottom: Spacing.lg,
+    borderTopWidth: 1,
+    borderTopColor: Colors.borderSubtle,
   },
   currencyChip: {
     width: 44,
     height: 44,
     borderRadius: Radius.sm,
-    backgroundColor: Colors.surface,
+    backgroundColor: Colors.surfaceElevated,
     borderWidth: 1,
     borderColor: Colors.border,
     alignItems: 'center',
@@ -461,76 +410,15 @@ const styles = StyleSheet.create({
   },
   currencyChipActive: {
     borderColor: Colors.primary,
-    backgroundColor: Colors.primaryDim,
+    backgroundColor: Colors.primarySurface,
   },
-  currencyChipText: {
-    color: Colors.textSecondary,
-    fontFamily: Fonts.semibold,
-    fontSize: 16,
-  },
-  currencyChipTextActive: {
-    color: Colors.primary,
-  },
-  signOutCard: {
-    paddingVertical: Spacing.md,
-  },
-  signOutRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 8,
-  },
-  signOutText: {
-    color: Colors.danger,
-    fontFamily: Fonts.semibold,
-    fontSize: 14,
-  },
-  subtitle: {
-    color: Colors.textSecondary,
-    fontFamily: Fonts.regular,
-    fontSize: 14,
-    lineHeight: 20,
-    paddingHorizontal: 20,
-  },
-  signInButton: {
-    backgroundColor: Colors.primary,
-    paddingHorizontal: Spacing.xl,
-    paddingVertical: 12,
-    borderRadius: Radius.full,
-    marginTop: Spacing.sm,
-  },
-  signInButtonText: {
-    color: Colors.textPrimary,
-    fontFamily: Fonts.semibold,
-    fontSize: 15,
-  },
-  accountRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    minHeight: 40,
-  },
-  accountRowPressable: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    flex: 1,
-  },
-  accountRowValue: {
-    color: Colors.textPrimary,
+  currencyText: {
     fontFamily: Fonts.medium,
-    fontSize: 14,
-    flex: 1,
+    fontSize: 16,
+    color: Colors.textSecondary,
   },
-  accountRowPlaceholder: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.regular,
-    fontSize: 14,
-    flex: 1,
-  },
-  separator: {
-    height: 1,
-    backgroundColor: Colors.border,
-    marginVertical: Spacing.sm,
+  currencyTextActive: {
+    color: Colors.primary,
+    fontFamily: Fonts.semibold,
   },
 });

@@ -1,191 +1,196 @@
 import React from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import { Ionicons } from '@expo/vector-icons';
-import GlassCard from '../ui/GlassCard';
+import { StyleSheet, Text, View } from 'react-native';
+import { Badge, Card, EmptyState, ListRow, SectionHeader, StatusDot } from '../ui';
 import { useTuition } from '../../context/TuitionContext';
-import { AttendanceStatus, Student } from '../../types';
+import { AttendanceStatus } from '../../types';
 import { STATUS_META, getNextStatus } from '../../utils/attendance';
-import { toDateKey } from '../../utils/date';
-import { Colors, Fonts, Radius, Spacing } from '../../constants/theme';
+import { formatTimeLabel, toDateKey } from '../../utils/date';
+import { Colors, Fonts, Spacing } from '../../constants/theme';
+
+interface TodayItem {
+  key: string;
+  kind: 'student' | 'group';
+  id: string;
+  name: string;
+  subtitle: string;
+  sortTime: string;
+  status: AttendanceStatus | undefined;
+}
 
 export default function TodayClasses() {
-  const { students, attendance, setAttendanceStatus } = useTuition();
+  const {
+    students,
+    groups,
+    attendance,
+    groupAttendance,
+    setAttendanceStatus,
+    setGroupAttendanceStatus,
+  } = useTuition();
 
   const todayKey = toDateKey(new Date());
   const todayWeekday = new Date().getDay();
   const todayLabel = new Date().toLocaleDateString('en-US', { weekday: 'long' });
 
-  const hasAnySchedule = students.some((s) => s.scheduleDays.length > 0);
-  const todaysStudents = students.filter((s) => s.isActive && s.scheduleDays.includes(todayWeekday));
+  const hasAnySchedule =
+    students.some((s) => s.scheduleDays.length > 0) ||
+    groups.some((group) => group.scheduleDays.length > 0);
 
-  const handlePress = (studentId: string, currentStatus: AttendanceStatus | undefined) => {
-    setAttendanceStatus(studentId, todayKey, getNextStatus(currentStatus));
+  const items: TodayItem[] = [
+    ...students
+      .filter((s) => s.isActive && s.scheduleDays.includes(todayWeekday))
+      .map((student) => {
+        const record = attendance.find(
+          (a) => a.studentId === student.id && a.date === todayKey
+        );
+        const time = student.scheduleTimes?.[String(todayWeekday)];
+        return {
+          key: `student-${student.id}`,
+          kind: 'student' as const,
+          id: student.id,
+          name: student.name,
+          subtitle: [time ? formatTimeLabel(time) : null, student.subject]
+            .filter(Boolean)
+            .join(' · '),
+          sortTime: time ?? '99:99',
+          status: record?.status,
+        };
+      }),
+    ...groups
+      .filter((group) => group.isActive && group.scheduleDays.includes(todayWeekday))
+      .map((group) => {
+        const record = groupAttendance.find(
+          (item) => item.groupId === group.id && item.date === todayKey
+        );
+        const time = group.scheduleTimes?.[String(todayWeekday)];
+        return {
+          key: `group-${group.id}`,
+          kind: 'group' as const,
+          id: group.id,
+          name: group.name,
+          subtitle: [
+            time ? formatTimeLabel(time) : null,
+            group.subject,
+            `${group.memberIds.length} students`,
+          ]
+            .filter(Boolean)
+            .join(' · '),
+          sortTime: time ?? '99:99',
+          status: record?.status,
+        };
+      }),
+  ].sort((a, b) => {
+    if (a.sortTime !== b.sortTime) return a.sortTime < b.sortTime ? -1 : 1;
+    return a.name.localeCompare(b.name);
+  });
+
+  // Highlight the earliest unmarked class today with a subtle left sage bar.
+  const nextUnmarkedKey = items.find((item) => !item.status)?.key ?? null;
+
+  const handleCycle = (item: TodayItem) => {
+    const next = getNextStatus(item.status);
+    if (item.kind === 'student') {
+      setAttendanceStatus(item.id, todayKey, next);
+    } else {
+      setGroupAttendanceStatus(item.id, todayKey, next);
+    }
   };
 
   return (
-    <GlassCard style={styles.card}>
-      <View style={styles.header}>
-        <Text style={styles.title}>Today&apos;s Classes</Text>
-        <Text style={styles.subtitle}>{todayLabel}</Text>
+    <View>
+      <View style={styles.headerRow}>
+        <SectionHeader title="Today's classes" style={styles.sectionHeader} />
+        <Text style={styles.weekday}>{todayLabel}</Text>
       </View>
 
-      {!hasAnySchedule ? (
-        <View style={styles.emptyState}>
-          <Ionicons name="calendar-outline" size={18} color={Colors.textMuted} />
-          <Text style={styles.emptyText}>
-            Add class days to your students to see today&apos;s schedule here.
-          </Text>
-        </View>
-      ) : todaysStudents.length === 0 ? (
-        <View style={styles.emptyState}>
-          <Ionicons name="checkmark-circle-outline" size={18} color={Colors.textMuted} />
-          <Text style={styles.emptyText}>No classes scheduled today — enjoy the break.</Text>
-        </View>
-      ) : (
-        <View style={styles.rows}>
-          {todaysStudents.map((student) => {
-            const record = attendance.find((a) => a.studentId === student.id && a.date === todayKey);
-            return (
-              <ClassRow
-                key={student.id}
-                student={student}
-                status={record?.status}
-                onPress={() => handlePress(student.id, record?.status)}
-              />
-            );
-          })}
-        </View>
-      )}
-    </GlassCard>
-  );
-}
-
-function ClassRow({
-  student,
-  status,
-  onPress,
-}: {
-  student: Student;
-  status: AttendanceStatus | undefined;
-  onPress: () => void;
-}) {
-  const meta = status ? STATUS_META[status] : null;
-
-  return (
-    <Pressable onPress={onPress} style={styles.row}>
-      <View style={[styles.avatar, { backgroundColor: student.color + '22', borderColor: student.color }]}>
-        <Text style={[styles.avatarText, { color: student.color }]}>
-          {student.name.charAt(0).toUpperCase()}
-        </Text>
-      </View>
-
-      <View style={styles.info}>
-        <Text style={styles.name} numberOfLines={1}>
-          {student.name}
-        </Text>
-        <Text style={styles.subject} numberOfLines={1}>
-          {student.subject}
-        </Text>
-      </View>
-
-      <View
-        style={[
-          styles.statusBadge,
-          { backgroundColor: meta ? meta.dim : Colors.surface, borderColor: meta ? meta.color : Colors.border },
-        ]}
-      >
-        <Text style={[styles.statusBadgeText, { color: meta ? meta.color : Colors.textMuted }]}>
-          {meta ? meta.label : 'Mark'}
-        </Text>
-      </View>
-    </Pressable>
+      <Card padded={false}>
+        {!hasAnySchedule ? (
+          <EmptyState
+            icon="calendar-outline"
+            title="No schedule yet"
+            subtitle="Add class days to your students to see today's register here."
+            style={styles.emptyState}
+          />
+        ) : items.length === 0 ? (
+          <EmptyState
+            icon="checkmark-circle-outline"
+            title="No classes today"
+            subtitle="Nothing scheduled on your register for today."
+            style={styles.emptyState}
+          />
+        ) : (
+          <View>
+            {items.map((item, index) => {
+              const meta = item.status ? STATUS_META[item.status] : null;
+              const isNext = item.key === nextUnmarkedKey;
+              return (
+                <View key={item.key} style={styles.rowWrap}>
+                  {isNext ? <View pointerEvents="none" style={styles.nextBar} /> : null}
+                  <ListRow
+                    leading={
+                      <StatusDot
+                        color={meta ? meta.color : isNext ? Colors.primary : Colors.border}
+                        size={8}
+                      />
+                    }
+                    title={item.name}
+                    subtitle={isNext ? `${item.subtitle} · Up next` : item.subtitle}
+                    trailing={
+                      <Badge
+                        label={meta ? meta.label : 'Mark'}
+                        color={meta ? meta.color : isNext ? Colors.primary : Colors.textSecondary}
+                        backgroundColor={
+                          meta
+                            ? meta.dim
+                            : isNext
+                              ? Colors.primarySurface
+                              : Colors.surfaceElevated
+                        }
+                      />
+                    }
+                    divider={index < items.length - 1}
+                    onPress={() => handleCycle(item)}
+                  />
+                </View>
+              );
+            })}
+          </View>
+        )}
+      </Card>
+    </View>
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    marginBottom: Spacing.md,
-  },
-  header: {
+  headerRow: {
     flexDirection: 'row',
+    alignItems: 'center',
     justifyContent: 'space-between',
-    alignItems: 'baseline',
     marginBottom: Spacing.sm,
   },
-  title: {
-    color: Colors.textPrimary,
-    fontFamily: Fonts.semibold,
-    fontSize: 15,
+  sectionHeader: {
+    marginBottom: 0,
   },
-  subtitle: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.medium,
+  weekday: {
+    fontFamily: Fonts.mono,
     fontSize: 12,
+    lineHeight: 16,
+    color: Colors.textTertiary,
   },
-  rows: {
-    gap: Spacing.sm,
+  rowWrap: {
+    position: 'relative',
   },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radius.md,
-    padding: 10,
-  },
-  avatar: {
-    width: 36,
-    height: 36,
-    borderRadius: Radius.sm,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarText: {
-    fontFamily: Fonts.displayBold,
-    fontSize: 14,
-  },
-  info: {
-    flex: 1,
-  },
-  name: {
-    color: Colors.textPrimary,
-    fontFamily: Fonts.semibold,
-    fontSize: 13,
-  },
-  subject: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.regular,
-    fontSize: 11,
-    marginTop: 1,
-  },
-  statusBadge: {
-    borderWidth: 1,
-    borderRadius: Radius.full,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-  },
-  statusBadgeText: {
-    fontFamily: Fonts.semibold,
-    fontSize: 11,
+  nextBar: {
+    position: 'absolute',
+    left: 0,
+    top: 10,
+    bottom: 10,
+    width: 2.5,
+    backgroundColor: Colors.primary,
+    borderTopRightRadius: 2,
+    borderBottomRightRadius: 2,
+    zIndex: 1,
   },
   emptyState: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radius.md,
-    padding: Spacing.md,
-  },
-  emptyText: {
-    flex: 1,
-    color: Colors.textMuted,
-    fontFamily: Fonts.regular,
-    fontSize: 12,
-    lineHeight: 17,
+    paddingVertical: Spacing.xl,
   },
 });

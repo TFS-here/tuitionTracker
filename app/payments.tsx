@@ -1,57 +1,114 @@
 import React, { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { useRouter } from 'expo-router';
-import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import Animated, { FadeInDown } from 'react-native-reanimated';
-import GlassCard from '../components/ui/GlassCard';
+import {
+  Avatar,
+  Badge,
+  Card,
+  EmptyState,
+  Header,
+  ListRow,
+  Screen,
+  SectionHeader,
+  SegmentedControl,
+  SplitBar,
+  StatusDot,
+} from '../components/ui';
 import { useTuition } from '../context/TuitionContext';
 import { useSettings } from '../context/SettingsContext';
-import { Student } from '../types';
-import { computeStudentEarningsForMonth } from '../utils/earnings';
+import { getGroupMonthlySummary, getStudentMonthPayment } from '../utils/ledger';
+import { formatMoney } from '../utils/format';
 import { toMonthKey } from '../utils/date';
-import { Colors, Fonts, Radius, Spacing } from '../constants/theme';
+import { Colors, Fonts, Radius, Spacing, Typography } from '../constants/theme';
+
+type PaymentsTab = 'individual' | 'groups';
+
+const TAB_OPTIONS = [
+  { value: 'individual' as PaymentsTab, label: 'Individual' },
+  { value: 'groups' as PaymentsTab, label: 'Groups' },
+];
 
 export default function PaymentsScreen() {
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const { students, attendance, payments, markPaid, markPending } = useTuition();
+  const {
+    students,
+    groups,
+    groupStudents,
+    attendance,
+    groupAttendance,
+    payments,
+    markPaid,
+    markPending,
+  } = useTuition();
   const { currencySymbol } = useSettings();
 
+  const [tab, setTab] = useState<PaymentsTab>('individual');
   const [viewedMonth, setViewedMonth] = useState(() => new Date());
 
-  const monthLabel = viewedMonth.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const monthLabel = viewedMonth.toLocaleDateString('en-US', {
+    month: 'long',
+    year: 'numeric',
+  });
   const monthKey = toMonthKey(viewedMonth);
 
   const now = new Date();
   const isCurrentMonth =
-    viewedMonth.getFullYear() === now.getFullYear() && viewedMonth.getMonth() === now.getMonth();
+    viewedMonth.getFullYear() === now.getFullYear() &&
+    viewedMonth.getMonth() === now.getMonth();
 
-  const goToPrevMonth = () => setViewedMonth((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1));
+  const goToPrevMonth = () =>
+    setViewedMonth((d) => new Date(d.getFullYear(), d.getMonth() - 1, 1));
   const goToNextMonth = () => {
     if (isCurrentMonth) return;
     setViewedMonth((d) => new Date(d.getFullYear(), d.getMonth() + 1, 1));
   };
 
-  const entries = useMemo(() => {
-    const paidSet = new Set(payments.filter((p) => p.month === monthKey).map((p) => p.studentId));
+  const individualEntries = useMemo(() => {
     return students
-      .map((student) => ({
-        student,
-        amount: computeStudentEarningsForMonth(
+      .map((student) => {
+        const { amount, isPaid, isLegacy } = getStudentMonthPayment(
           student,
           attendance,
+          payments,
           viewedMonth.getFullYear(),
           viewedMonth.getMonth()
-        ),
-        paid: paidSet.has(student.id),
-      }))
+        );
+        return { student, amount, paid: isPaid, isLegacy };
+      })
       .filter((entry) => entry.amount > 0)
-      .sort((a, b) => Number(a.paid) - Number(b.paid)); // pending first — needs attention
-  }, [students, attendance, payments, monthKey, viewedMonth]);
+      .sort((a, b) => Number(a.paid) - Number(b.paid));
+  }, [students, attendance, payments, viewedMonth]);
 
-  const totalCollected = entries.filter((e) => e.paid).reduce((sum, e) => sum + e.amount, 0);
-  const totalPending = entries.filter((e) => !e.paid).reduce((sum, e) => sum + e.amount, 0);
+  const groupSections = useMemo(() => {
+    return groups
+      .map((group) => {
+        const summary = getGroupMonthlySummary(
+          group,
+          groupStudents,
+          groupAttendance,
+          payments,
+          viewedMonth.getFullYear(),
+          viewedMonth.getMonth()
+        );
+        return { group, entries: summary.entries };
+      })
+      .filter((section) => section.entries.length > 0);
+  }, [groups, groupStudents, groupAttendance, payments, viewedMonth]);
+
+  const activeList =
+    tab === 'individual'
+      ? individualEntries.map((e) => ({ amount: e.amount, paid: e.paid }))
+      : groupSections.flatMap((section) =>
+          section.entries.map((e) => ({ amount: e.amount, paid: e.paid }))
+        );
+
+  const totalCollected = activeList
+    .filter((e) => e.paid)
+    .reduce((sum, e) => sum + e.amount, 0);
+  const totalPending = activeList
+    .filter((e) => !e.paid)
+    .reduce((sum, e) => sum + e.amount, 0);
 
   const handleToggle = (studentId: string, currentlyPaid: boolean) => {
     if (currentlyPaid) {
@@ -62,303 +119,239 @@ export default function PaymentsScreen() {
   };
 
   return (
-    <View style={styles.container}>
-      <View pointerEvents="none" style={[styles.glow, styles.glowPurple]} />
-      <View pointerEvents="none" style={[styles.glow, styles.glowBlue]} />
+    <Screen scroll safeBottom bottomPadding={Spacing.xxl}>
+      <Header title="Payments" serif onBack={() => router.back()} />
 
-      <ScrollView
-        contentContainerStyle={[
-          styles.scrollContent,
-          { paddingTop: insets.top + Spacing.sm, paddingBottom: 140 },
-        ]}
-        showsVerticalScrollIndicator={false}
-      >
-        <View style={styles.header}>
-          <Pressable onPress={() => router.back()} hitSlop={12} style={styles.iconButton}>
-            <Ionicons name="chevron-back" size={20} color={Colors.textPrimary} />
-          </Pressable>
-          <Text style={styles.title}>Payments</Text>
+      <View style={styles.monthNav}>
+        <Pressable
+          onPress={goToPrevMonth}
+          accessibilityRole="button"
+          accessibilityLabel="Previous month"
+          hitSlop={8}
+          style={({ pressed }) => [styles.monthArrow, pressed && styles.monthArrowPressed]}
+        >
+          <Ionicons name="chevron-back" size={18} color={Colors.textSecondary} />
+        </Pressable>
+        <Text style={styles.monthLabel}>{monthLabel}</Text>
+        <Pressable
+          onPress={goToNextMonth}
+          disabled={isCurrentMonth}
+          accessibilityRole="button"
+          accessibilityLabel="Next month"
+          hitSlop={8}
+          style={({ pressed }) => [
+            styles.monthArrow,
+            pressed && !isCurrentMonth && styles.monthArrowPressed,
+            isCurrentMonth && styles.monthArrowDisabled,
+          ]}
+        >
+          <Ionicons name="chevron-forward" size={18} color={Colors.textSecondary} />
+        </Pressable>
+      </View>
+
+      <SegmentedControl
+        options={TAB_OPTIONS}
+        value={tab}
+        onChange={setTab}
+        style={styles.segment}
+      />
+
+      <Card elevated style={styles.summaryCard}>
+        <View style={styles.summaryTopRow}>
+          <Text style={styles.summaryTitle}>Collection progress</Text>
+          <Text style={styles.summaryPct}>
+            {totalCollected + totalPending > 0
+              ? `${Math.round((totalCollected / (totalCollected + totalPending)) * 100)}%`
+              : '0%'}
+          </Text>
         </View>
-
-        <View style={styles.monthNav}>
-          <Pressable onPress={goToPrevMonth} hitSlop={12} style={styles.monthArrow}>
-            <Ionicons name="chevron-back" size={16} color={Colors.textSecondary} />
-          </Pressable>
-          <Text style={styles.monthLabel}>{monthLabel}</Text>
-          <Pressable onPress={goToNextMonth} disabled={isCurrentMonth} hitSlop={12} style={styles.monthArrow}>
-            <Ionicons
-              name="chevron-forward"
-              size={16}
-              color={isCurrentMonth ? Colors.textMuted : Colors.textSecondary}
-            />
-          </Pressable>
-        </View>
-
+        <SplitBar
+          height={7}
+          segments={[
+            { value: totalCollected, color: Colors.statusTaught },
+            { value: totalPending, color: Colors.brass },
+          ]}
+          style={styles.splitBar}
+        />
         <View style={styles.summaryRow}>
-          <SummaryPill label="Collected" value={totalCollected} color={Colors.success} currencySymbol={currencySymbol} />
-          <SummaryPill label="Pending" value={totalPending} color={Colors.warning} currencySymbol={currencySymbol} />
+          <View style={styles.summaryCol}>
+            <View style={styles.summaryHead}>
+              <StatusDot color={Colors.statusTaught} size={7} />
+              <Text style={styles.summaryLabel}>Collected</Text>
+            </View>
+            <Text style={styles.summaryValue}>{formatMoney(totalCollected, currencySymbol)}</Text>
+          </View>
+          <View style={[styles.summaryCol, styles.summaryColRight]}>
+            <View style={styles.summaryHead}>
+              <StatusDot color={Colors.brass} size={7} />
+              <Text style={styles.summaryLabel}>Pending</Text>
+            </View>
+            <Text style={styles.summaryValue}>{formatMoney(totalPending, currencySymbol)}</Text>
+          </View>
         </View>
+      </Card>
 
-        {entries.length === 0 ? (
-          <GlassCard style={styles.emptyCard}>
-            <Ionicons name="cash-outline" size={20} color={Colors.primary} />
-            <Text style={styles.emptyTitle}>Nothing to collect</Text>
-            <Text style={styles.emptyText}>No classes were taught in {monthLabel}.</Text>
-          </GlassCard>
+      {tab === 'individual' ? (
+        individualEntries.length === 0 ? (
+          <Card padded={false}>
+            <EmptyState
+              icon="wallet-outline"
+              title="Nothing to collect"
+              subtitle={`No billable individual classes recorded in ${monthLabel}.`}
+            />
+          </Card>
         ) : (
-          entries.map((entry, index) => (
-            <Animated.View key={entry.student.id} entering={FadeInDown.delay(index * 50)}>
-              <PaymentRow
-                student={entry.student}
-                amount={entry.amount}
-                paid={entry.paid}
-                currencySymbol={currencySymbol}
+          <Card padded={false}>
+            {individualEntries.map((entry, index) => (
+              <ListRow
+                key={entry.student.id}
+                leading={<Avatar name={entry.student.name} color={entry.student.color} size={36} />}
+                title={entry.student.name}
+                subtitle={`${formatMoney(entry.amount, currencySymbol)}${entry.isLegacy ? ' · Legacy' : ''}`}
+                trailing={
+                  <Badge
+                    label={entry.paid ? (entry.isLegacy ? 'Paid · Legacy' : 'Paid') : 'Pending'}
+                    color={entry.paid ? Colors.statusTaught : Colors.statusMutualSkipped}
+                  />
+                }
+                divider={index < individualEntries.length - 1}
                 onPress={() => handleToggle(entry.student.id, entry.paid)}
               />
-            </Animated.View>
-          ))
-        )}
-      </ScrollView>
-    </View>
-  );
-}
-
-function SummaryPill({
-  label,
-  value,
-  color,
-  currencySymbol,
-}: {
-  label: string;
-  value: number;
-  color: string;
-  currencySymbol: string;
-}) {
-  return (
-    <View style={styles.summaryPill}>
-      <View style={[styles.summaryDot, { backgroundColor: color }]} />
-      <View>
-        <Text style={styles.summaryValue}>
-          {currencySymbol}
-          {value}
-        </Text>
-        <Text style={styles.summaryLabel}>{label}</Text>
-      </View>
-    </View>
-  );
-}
-
-function PaymentRow({
-  student,
-  amount,
-  paid,
-  currencySymbol,
-  onPress,
-}: {
-  student: Student;
-  amount: number;
-  paid: boolean;
-  currencySymbol: string;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable onPress={onPress} style={styles.row}>
-      <View style={[styles.avatar, { backgroundColor: student.color + '22', borderColor: student.color }]}>
-        <Text style={[styles.avatarText, { color: student.color }]}>
-          {student.name.charAt(0).toUpperCase()}
-        </Text>
-      </View>
-
-      <View style={styles.info}>
-        <Text style={styles.name} numberOfLines={1}>
-          {student.name}
-        </Text>
-        <Text style={styles.amount}>
-          {currencySymbol}
-          {amount}
-        </Text>
-      </View>
-
-      <View style={[styles.statusBadge, { backgroundColor: paid ? Colors.successDim : Colors.warningDim }]}>
-        <Ionicons
-          name={paid ? 'checkmark-circle' : 'time-outline'}
-          size={13}
-          color={paid ? Colors.success : Colors.warning}
-        />
-        <Text style={[styles.statusBadgeText, { color: paid ? Colors.success : Colors.warning }]}>
-          {paid ? 'Paid' : 'Pending'}
-        </Text>
-      </View>
-    </Pressable>
+            ))}
+          </Card>
+        )
+      ) : groupSections.length === 0 ? (
+        <Card padded={false}>
+          <EmptyState
+            icon="people-outline"
+            title="Nothing to collect"
+            subtitle={`No billable group classes recorded in ${monthLabel}.`}
+          />
+        </Card>
+      ) : (
+        groupSections.map(({ group, entries }) => {
+          const paidCount = entries.filter((e) => e.paid).length;
+          return (
+            <View key={group.id} style={styles.groupBlock}>
+              <SectionHeader
+                title={`${group.name} (${paidCount}/${entries.length})`}
+                actionLabel="Open"
+                onActionPress={() => router.push(`/group/${group.id}`)}
+              />
+              <Card padded={false}>
+                {entries.map((entry, index) => (
+                  <ListRow
+                    key={entry.member.id}
+                    leading={
+                      <Avatar name={entry.member.name} color={entry.member.color} size={36} />
+                    }
+                    title={entry.member.name}
+                    subtitle={
+                      entry.member.discount > 0
+                        ? `${formatMoney(entry.amount, currencySymbol)} · ${formatMoney(entry.member.discount, currencySymbol)} discount`
+                        : `${formatMoney(entry.amount, currencySymbol)}${entry.isLegacy ? ' · Legacy' : ''}`
+                    }
+                    trailing={
+                      <Badge
+                        label={entry.paid ? (entry.isLegacy ? 'Paid · Legacy' : 'Paid') : 'Pending'}
+                        color={entry.paid ? Colors.statusTaught : Colors.statusMutualSkipped}
+                      />
+                    }
+                    divider={index < entries.length - 1}
+                    onPress={() => handleToggle(entry.member.id, entry.paid)}
+                  />
+                ))}
+              </Card>
+            </View>
+          );
+        })
+      )}
+    </Screen>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    backgroundColor: Colors.background,
-  },
-  glow: {
-    position: 'absolute',
-    width: 260,
-    height: 260,
-    borderRadius: 130,
-    opacity: 0.14,
-  },
-  glowPurple: {
-    backgroundColor: Colors.primary,
-    top: -60,
-    right: -90,
-  },
-  glowBlue: {
-    backgroundColor: Colors.secondary,
-    top: 340,
-    left: -100,
-  },
-  scrollContent: {
-    paddingHorizontal: Spacing.lg,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    marginBottom: Spacing.lg,
-  },
-  iconButton: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  title: {
-    color: Colors.textPrimary,
-    fontSize: 22,
-    fontFamily: Fonts.displayBold,
-  },
   monthNav: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
-    gap: Spacing.md,
-    marginBottom: Spacing.md,
+    justifyContent: 'space-between',
+    marginBottom: Spacing.lg,
   },
   monthArrow: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+    width: 40,
+    height: 40,
+    borderRadius: Radius.md,
     backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.border,
     alignItems: 'center',
     justifyContent: 'center',
   },
+  monthArrowPressed: {
+    backgroundColor: Colors.surfaceElevated,
+  },
+  monthArrowDisabled: {
+    opacity: 0.35,
+  },
   monthLabel: {
-    color: Colors.textPrimary,
     fontFamily: Fonts.semibold,
-    fontSize: 14,
-    minWidth: 140,
-    textAlign: 'center',
+    fontSize: 15,
+    lineHeight: 20,
+    color: Colors.textPrimary,
+  },
+  segment: {
+    marginBottom: Spacing.lg,
+  },
+  summaryCard: {
+    marginBottom: Spacing.xl,
+  },
+  summaryTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: Spacing.sm,
+  },
+  summaryTitle: {
+    ...Typography.caption,
+  },
+  summaryPct: {
+    fontFamily: Fonts.monoMedium,
+    fontSize: 12,
+    lineHeight: 16,
+    color: Colors.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  splitBar: {
+    marginBottom: Spacing.md,
   },
   summaryRow: {
     flexDirection: 'row',
-    gap: Spacing.sm,
-    marginBottom: Spacing.lg,
+    justifyContent: 'space-between',
+    gap: Spacing.md,
   },
-  summaryPill: {
+  summaryCol: {
     flex: 1,
+  },
+  summaryColRight: {
+    alignItems: 'flex-end',
+  },
+  summaryHead: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 8,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radius.md,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-  },
-  summaryDot: {
-    width: 8,
-    height: 8,
-    borderRadius: 4,
-  },
-  summaryValue: {
-    color: Colors.textPrimary,
-    fontFamily: Fonts.displayBold,
-    fontSize: 15,
+    gap: Spacing.xs + 2,
   },
   summaryLabel: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.medium,
-    fontSize: 11,
+    ...Typography.micro,
   },
-  emptyCard: {
-    alignItems: 'center',
-    paddingVertical: Spacing.xl,
-    gap: 6,
-  },
-  emptyTitle: {
+  summaryValue: {
+    fontFamily: Fonts.monoMedium,
+    fontSize: 18,
+    lineHeight: 24,
     color: Colors.textPrimary,
-    fontFamily: Fonts.semibold,
-    fontSize: 15,
-    marginTop: 4,
+    fontVariant: ['tabular-nums'],
+    marginTop: 2,
   },
-  emptyText: {
-    color: Colors.textSecondary,
-    fontFamily: Fonts.regular,
-    fontSize: 13,
-    textAlign: 'center',
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: Spacing.sm,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderRadius: Radius.md,
-    padding: 12,
-    marginBottom: Spacing.sm,
-  },
-  avatar: {
-    width: 40,
-    height: 40,
-    borderRadius: Radius.sm,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarText: {
-    fontFamily: Fonts.displayBold,
-    fontSize: 15,
-  },
-  info: {
-    flex: 1,
-  },
-  name: {
-    color: Colors.textPrimary,
-    fontFamily: Fonts.semibold,
-    fontSize: 14,
-  },
-  amount: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.medium,
-    fontSize: 12,
-    marginTop: 1,
-  },
-  statusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    borderRadius: Radius.full,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-  },
-  statusBadgeText: {
-    fontFamily: Fonts.semibold,
-    fontSize: 11,
+  groupBlock: {
+    marginBottom: Spacing.xl,
   },
 });

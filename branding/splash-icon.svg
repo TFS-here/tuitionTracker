@@ -1,0 +1,20 @@
+<svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <filter id="glow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="30"/>
+    </filter>
+  </defs>
+  <g fill="rgba(255,255,255,0.055)" stroke="rgba(255,255,255,0.11)" stroke-width="3">
+    <rect x="168" y="168" width="200" height="200" rx="48"/>
+    <rect x="412" y="168" width="200" height="200" rx="48"/>
+    <rect x="168" y="412" width="200" height="200" rx="48"/>
+    <rect x="656" y="412" width="200" height="200" rx="48"/>
+    <rect x="412" y="656" width="200" height="200" rx="48"/>
+    <rect x="656" y="656" width="200" height="200" rx="48"/>
+  </g>
+  <rect x="168" y="656" width="200" height="200" rx="48" fill="#38BDF8" opacity="0.45"/>
+  <rect x="656" y="168" width="200" height="200" rx="48" fill="#38BDF8" opacity="0.9"/>
+  <rect x="412" y="412" width="200" height="200" rx="48" fill="#A855F7" filter="url(#glow)" opacity="0.85"/>
+  <rect x="412" y="412" width="200" height="200" rx="48" fill="#A855F7"/>
+  <polyline points="462,512 500,552 566,472" fill="none" stroke="#F8FAFC" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

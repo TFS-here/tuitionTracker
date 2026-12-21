@@ -1,98 +1,228 @@
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import GlassCard from '../ui/GlassCard';
-import { Student } from '../../types';
-import { formatRate } from '../../utils/format';
+import { AttendanceStrip, Avatar, Badge, Card, StatusDot } from '../ui';
+import { AttendanceStatus, Student } from '../../types';
+import { formatMoney, formatSchedule } from '../../utils/format';
+import { WEEKDAY_SHORT_NAMES } from '../../utils/date';
 import { useSettings } from '../../context/SettingsContext';
-import { Colors, Fonts, Radius, Spacing } from '../../constants/theme';
+import { Colors, Fonts, Spacing, Typography } from '../../constants/theme';
 
 interface StudentListItemProps {
   student: Student;
+  recentStatuses?: AttendanceStatus[];
+  /** Payment status for the current month (null when nothing is due yet). */
+  paymentStatus?: 'paid' | 'pending' | null;
   onPress: () => void;
 }
 
-export default function StudentListItem({ student, onPress }: StudentListItemProps) {
+export default function StudentListItem({
+  student,
+  recentStatuses = [],
+  paymentStatus = null,
+  onPress,
+}: StudentListItemProps) {
   const { currencySymbol } = useSettings();
+  const todayWeekday = new Date().getDay();
+  const sortedDays = [...student.scheduleDays].sort((a, b) => a - b);
+  const rateSuffix = student.rateType === 'perClass' ? '/cls' : '/mo';
+  const fallbackSchedule = formatSchedule(student);
 
   return (
-    <GlassCard onPress={onPress} style={styles.card}>
-      <View style={[styles.row, !student.isActive && styles.rowInactive]}>
-        <View style={[styles.avatar, { backgroundColor: student.color + '22', borderColor: student.color }]}>
-          <Text style={[styles.avatarText, { color: student.color }]}>
-            {student.name.charAt(0).toUpperCase()}
-          </Text>
-        </View>
+    <Card
+      onPress={onPress}
+      padded={false}
+      style={[styles.card, !student.isActive && styles.cardInactive]}
+    >
+      <View style={styles.topSection}>
+        <Avatar name={student.name} color={student.color} size={40} />
 
-        <View style={styles.info}>
-          <Text style={styles.name} numberOfLines={1}>
-            {student.name}
-          </Text>
-          <Text style={styles.meta} numberOfLines={1}>
-            {student.subject} · {formatRate(student, currencySymbol)}
-          </Text>
-        </View>
-
-        {!student.isActive && (
-          <View style={styles.pausedBadge}>
-            <Text style={styles.pausedText}>PAUSED</Text>
+        <View style={styles.mainCopy}>
+          <View style={styles.nameRow}>
+            <Text style={styles.name} numberOfLines={1}>
+              {student.name}
+            </Text>
+            <View style={styles.rateWrap}>
+              <Text style={styles.rate}>
+                {formatMoney(student.rate, currencySymbol)}
+                <Text style={styles.rateSuffix}>{rateSuffix}</Text>
+              </Text>
+              <Ionicons name="chevron-forward" size={15} color={Colors.textTertiary} />
+            </View>
           </View>
-        )}
 
-        <Ionicons name="chevron-forward" size={18} color={Colors.textMuted} />
+          <View style={styles.metaRow}>
+            <Text style={styles.subject} numberOfLines={1}>
+              {student.subject}
+            </Text>
+            {!student.isActive ? (
+              <Badge
+                label="Paused"
+                color={Colors.statusMutualSkipped}
+                backgroundColor={Colors.statusMutualSkippedSurface}
+                style={styles.pausedBadge}
+              />
+            ) : paymentStatus ? (
+              <View style={styles.paymentChip}>
+                <StatusDot
+                  color={paymentStatus === 'paid' ? Colors.statusTaught : Colors.brass}
+                  size={6}
+                />
+                <Text
+                  style={[
+                    styles.paymentText,
+                    {
+                      color:
+                        paymentStatus === 'paid' ? Colors.statusTaught : Colors.brass,
+                    },
+                  ]}
+                >
+                  {paymentStatus === 'paid' ? 'Paid' : 'Pending'}
+                </Text>
+              </View>
+            ) : null}
+          </View>
+        </View>
       </View>
-    </GlassCard>
+
+      <View style={styles.bottomRow}>
+        <View style={styles.daysRow}>
+          {sortedDays.length > 0 ? (
+            sortedDays.map((day, idx) => {
+              const isToday = day === todayWeekday && student.isActive;
+              return (
+                <React.Fragment key={day}>
+                  {idx > 0 ? <Text style={styles.dayDot}>·</Text> : null}
+                  <Text style={[styles.dayText, isToday && styles.dayToday]}>
+                    {WEEKDAY_SHORT_NAMES[day]}
+                  </Text>
+                </React.Fragment>
+              );
+            })
+          ) : (
+            <Text style={styles.dayText}>{fallbackSchedule ?? 'No schedule'}</Text>
+          )}
+        </View>
+
+        {recentStatuses.length > 0 ? (
+          <AttendanceStrip statuses={recentStatuses} slots={5} size={6} />
+        ) : (
+          <Text style={styles.noClasses}>No records</Text>
+        )}
+      </View>
+    </Card>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    marginBottom: Spacing.sm,
+    marginBottom: Spacing.md,
   },
-  row: {
+  cardInactive: {
+    opacity: 0.72,
+  },
+  topSection: {
     flexDirection: 'row',
     alignItems: 'center',
+    gap: Spacing.md,
+    paddingHorizontal: Spacing.lg,
+    paddingTop: Spacing.lg,
+    paddingBottom: Spacing.md,
+  },
+  mainCopy: {
+    flex: 1,
+    gap: 3,
+  },
+  nameRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
     gap: Spacing.sm,
   },
-  rowInactive: {
-    opacity: 0.6,
-  },
-  avatar: {
-    width: 44,
-    height: 44,
-    borderRadius: Radius.md,
-    borderWidth: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  avatarText: {
-    fontFamily: Fonts.displayBold,
-    fontSize: 17,
-  },
-  info: {
-    flex: 1,
-  },
   name: {
-    color: Colors.textPrimary,
+    flex: 1,
     fontFamily: Fonts.semibold,
-    fontSize: 15,
-    marginBottom: 2,
+    fontSize: 16,
+    lineHeight: 22,
+    color: Colors.textPrimary,
   },
-  meta: {
+  rateWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    flexShrink: 0,
+  },
+  rate: {
+    fontFamily: Fonts.monoMedium,
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.textPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  rateSuffix: {
+    fontFamily: Fonts.mono,
+    fontSize: 11,
+    color: Colors.textTertiary,
+  },
+  metaRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.sm,
+  },
+  subject: {
+    flex: 1,
+    ...Typography.caption,
     color: Colors.textSecondary,
-    fontFamily: Fonts.regular,
-    fontSize: 12,
   },
   pausedBadge: {
-    backgroundColor: Colors.warningDim,
-    borderRadius: Radius.full,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingVertical: 2,
+    paddingHorizontal: Spacing.sm,
   },
-  pausedText: {
-    color: Colors.warning,
-    fontFamily: Fonts.semibold,
-    fontSize: 9,
-    letterSpacing: 0.5,
+  paymentChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    flexShrink: 0,
+  },
+  paymentText: {
+    fontFamily: Fonts.medium,
+    fontSize: 12,
+    lineHeight: 16,
+  },
+  bottomRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: Spacing.md,
+    paddingHorizontal: Spacing.lg,
+    paddingVertical: Spacing.sm + 2,
+    borderTopWidth: 1,
+    borderTopColor: Colors.borderSubtle,
+  },
+  daysRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 5,
+    flex: 1,
+  },
+  dayText: {
+    fontFamily: Fonts.mono,
+    fontSize: 11,
+    lineHeight: 15,
+    color: Colors.textTertiary,
+  },
+  dayToday: {
+    fontFamily: Fonts.monoMedium,
+    color: Colors.primary,
+  },
+  dayDot: {
+    fontSize: 11,
+    color: Colors.border,
+  },
+  noClasses: {
+    ...Typography.micro,
+    fontSize: 11,
   },
 });

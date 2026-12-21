@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { Stack, useRouter, useSegments } from 'expo-router';
+import { Stack, useRootNavigationState, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
@@ -12,18 +12,28 @@ import {
   Inter_700Bold,
 } from '@expo-google-fonts/inter';
 import {
-  SpaceGrotesk_500Medium,
-  SpaceGrotesk_600SemiBold,
-  SpaceGrotesk_700Bold,
-} from '@expo-google-fonts/space-grotesk';
+  Newsreader_500Medium,
+  Newsreader_600SemiBold,
+} from '@expo-google-fonts/newsreader';
+import {
+  IBMPlexMono_400Regular,
+  IBMPlexMono_500Medium,
+} from '@expo-google-fonts/ibm-plex-mono';
 import { AuthProvider, useAuth } from '../context/AuthContext';
 import { SettingsProvider } from '../context/SettingsContext';
 import { TuitionProvider } from '../context/TuitionContext';
+import { ViewerProvider, useViewer } from '../context/ViewerContext';
+import { ObjectionsProvider } from '../context/ObjectionsContext';
+import { RoleProvider, useRole } from '../context/RoleContext';
 import { Colors } from '../constants/theme';
 
 SplashScreen.preventAutoHideAsync().catch(() => {
   // No-op — safe to ignore if it's already been called.
 });
+
+export const unstable_settings = {
+  anchor: '(tabs)',
+};
 
 export default function RootLayout() {
   const [fontsLoaded, fontError] = useFonts({
@@ -31,9 +41,10 @@ export default function RootLayout() {
     Inter_500Medium,
     Inter_600SemiBold,
     Inter_700Bold,
-    SpaceGrotesk_500Medium,
-    SpaceGrotesk_600SemiBold,
-    SpaceGrotesk_700Bold,
+    Newsreader_500Medium,
+    Newsreader_600SemiBold,
+    IBMPlexMono_400Regular,
+    IBMPlexMono_500Medium,
   });
 
   // Keep the native splash screen up until fonts resolve (or fail). It's
@@ -48,10 +59,16 @@ export default function RootLayout() {
       <SafeAreaProvider>
         <AuthProvider>
           <SettingsProvider>
-            <TuitionProvider>
-              <StatusBar style="light" />
-              <RootLayoutNav />
-            </TuitionProvider>
+            <ViewerProvider>
+              <RoleProvider>
+                <ObjectionsProvider>
+                  <TuitionProvider>
+                    <StatusBar style="light" />
+                    <RootLayoutNav />
+                  </TuitionProvider>
+                </ObjectionsProvider>
+              </RoleProvider>
+            </ViewerProvider>
           </SettingsProvider>
         </AuthProvider>
       </SafeAreaProvider>
@@ -60,35 +77,80 @@ export default function RootLayout() {
 }
 
 function RootLayoutNav() {
-  const { user, initializing } = useAuth();
+  const { user, initializing, emailVerified } = useAuth();
+  const { loading: viewerLoading } = useViewer();
+  const { role } = useRole();
   const segments = useSegments();
   const router = useRouter();
+  const rootNavigationState = useRootNavigationState();
 
   useEffect(() => {
     // Don't route (or hide the splash screen) until we genuinely know the
     // auth state — Firebase's persisted-session restore isn't instant, and
     // acting on a premature "null" here is exactly what flashes the login
     // screen at an already-logged-in user for a moment on launch.
-    if (initializing) return;
+    if (initializing || viewerLoading || !rootNavigationState?.key) return;
 
     SplashScreen.hideAsync();
 
-    const onLoginScreen = segments[0] === '(auth)' && segments[1] === 'login';
+    // Expo Router's generated tuple can be narrower than the runtime segment
+    // list, so widen it before checking the second segment.
+    const pathSegments: readonly string[] = segments;
+    const onLoginScreen = pathSegments[0] === '(auth)' && pathSegments[1] === 'login';
+    const onForgotScreen = pathSegments[0] === '(auth)' && pathSegments[1] === 'forgot-password';
+    const onVerifyScreen = pathSegments[0] === '(auth)' && pathSegments[1] === 'verify-email';
+    const onViewerScreen = pathSegments[0] === 'viewer' || pathSegments[0] === 'objections';
+    const onRoleScreen = pathSegments[0] === 'role-select';
+    const onTutorialScreen = pathSegments[0] === 'tutorial';
+    const onTeacherScreen = pathSegments[0] === '(tabs)'
+      || pathSegments[0] === 'student'
+      || pathSegments[0] === 'group'
+      || pathSegments[0] === 'payments'
+      || pathSegments[0] === 'reports'
+      || pathSegments[0] === 'tutorial'
+      || pathSegments[0] === 'objections'
+      || pathSegments[0] === 'modals';
 
-    // If logged in and on the login screen, go to dashboard.
-    if (user && onLoginScreen) {
-      router.replace('/');
+    if (!user) {
+      // Preserve the existing offline/local teacher workspace. Only routes
+      // that require an authenticated account are pushed back to login.
+      if (onViewerScreen || onRoleScreen || onVerifyScreen) router.replace('/(auth)/login');
+      return;
     }
-  }, [user, initializing, segments, router]);
 
-  // Native splash screen is still covering the app at this point.
-  if (initializing) {
-    return null;
-  }
+    if (!role) {
+      if (!onRoleScreen) router.replace('/role-select');
+      return;
+    }
+
+    if (role === 'student') {
+      if (onTutorialScreen) return;
+      if (!emailVerified && !onVerifyScreen) {
+        router.replace('/(auth)/verify-email');
+        return;
+      }
+      if (emailVerified && !onViewerScreen) {
+        router.replace('/viewer');
+        return;
+      }
+    }
+
+    if (role === 'teacher' && !onTeacherScreen && !onLoginScreen && !onForgotScreen) {
+      router.replace('/(tabs)');
+    }
+  }, [
+    user,
+    initializing,
+    viewerLoading,
+    role,
+    emailVerified,
+    segments,
+    router,
+    rootNavigationState?.key,
+  ]);
 
   return (
     <Stack
-      initialRouteName="(tabs)"
       screenOptions={{
         headerShown: false,
         contentStyle: { backgroundColor: Colors.background },
@@ -96,8 +158,14 @@ function RootLayoutNav() {
     >
       <Stack.Screen name="(tabs)" />
       <Stack.Screen name="(auth)" />
+      <Stack.Screen name="role-select" />
+      <Stack.Screen name="tutorial" options={{ animation: 'fade' }} />
+      <Stack.Screen name="viewer" />
+      <Stack.Screen name="objections" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="student/[id]" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="group/[id]" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen name="payments" options={{ animation: 'slide_from_right' }} />
+      <Stack.Screen name="reports" options={{ animation: 'slide_from_right' }} />
       <Stack.Screen
         name="modals/student-form"
         options={{
@@ -105,6 +173,7 @@ function RootLayoutNav() {
           animation: 'slide_from_bottom',
         }}
       />
+      <Stack.Screen name="modals/group-form" options={{ presentation: 'modal', animation: 'slide_from_bottom' }} />
     </Stack>
   );
 }

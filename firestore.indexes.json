@@ -1,4 +1,30 @@
 {
-  "indexes": [],
+  "indexes": [
+    {
+      "collectionGroup": "objections",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "tutorUid", "order": "ASCENDING" },
+        { "fieldPath": "lastMessageAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "objections",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "viewerEmail", "order": "ASCENDING" },
+        { "fieldPath": "lastMessageAt", "order": "DESCENDING" }
+      ]
+    },
+    {
+      "collectionGroup": "objections",
+      "queryScope": "COLLECTION",
+      "fields": [
+        { "fieldPath": "tutorUid", "order": "ASCENDING" },
+        { "fieldPath": "viewerEmail", "order": "ASCENDING" },
+        { "fieldPath": "studentId", "order": "ASCENDING" }
+      ]
+    }
+  ],
   "fieldOverrides": []
 }

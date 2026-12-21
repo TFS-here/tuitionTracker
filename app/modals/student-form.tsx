@@ -1,41 +1,49 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
   Pressable,
   ScrollView,
   StyleSheet,
+  Switch,
   Text,
   View,
 } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { BlurView } from 'expo-blur';
-import { LinearGradient } from 'expo-linear-gradient';
-import Animated, {
-  FadeIn,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-} from 'react-native-reanimated';
-import GlassInput from '../../components/ui/GlassInput';
-import { useTuition } from '../../context/TuitionContext';
+import {
+  Button,
+  Card,
+  Header,
+  Input,
+  ListRow,
+  SectionHeader,
+  SegmentedControl,
+} from '../../components/ui';
+import TimeWheelSheet from '../../components/ui/TimeWheelSheet';
+import { DEFAULT_GRANT_SECTIONS, useTuition } from '../../context/TuitionContext';
 import { useSettings } from '../../context/SettingsContext';
-import { RateType } from '../../types';
-import { Blur, Colors, Fonts, Radius, Spacing } from '../../constants/theme';
+import { useAuth } from '../../context/AuthContext';
+import { GrantSections, RateType } from '../../types';
+import { WEEKDAY_FULL_NAMES, formatTimeLabel } from '../../utils/date';
+import { Colors, Fonts, Radius, Spacing, Typography } from '../../constants/theme';
 
 const SUBJECT_SUGGESTIONS = ['Mathematics', 'Physics', 'Chemistry', 'English', 'Biology'];
-const WEEKDAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S']; // index 0 = Sunday, matches Date#getDay()
+const WEEKDAY_LABELS = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
 
-const AnimatedPressable = Animated.createAnimatedComponent(Pressable);
+const RATE_TYPE_OPTIONS = [
+  { value: 'flatMonthly' as RateType, label: 'Weekly fixed days' },
+  { value: 'perClass' as RateType, label: 'Monthly fixed days' },
+];
 
 export default function StudentFormModal() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id?: string }>();
-  const { addStudent, updateStudent, students } = useTuition();
+  const { addStudent, updateStudent, students, readViewerGrant } = useTuition();
   const { currencySymbol } = useSettings();
+  const { user } = useAuth();
 
   const isEditing = Boolean(id);
   const existingStudent = isEditing ? students.find((s) => s.id === id) : undefined;
@@ -47,17 +55,35 @@ export default function StudentFormModal() {
     if (!existingStudent) return '';
     const value =
       existingStudent.rateType === 'flatMonthly'
-        ? existingStudent.daysPerWeek
+        ? existingStudent.daysPerWeek ??
+          (existingStudent.daysPerMonth ? Math.max(1, Math.round(existingStudent.daysPerMonth / 4)) : null)
         : existingStudent.daysPerMonth;
     return value ? String(value) : '';
   });
   const [rate, setRate] = useState(existingStudent ? String(existingStudent.rate) : '');
   const [scheduleDays, setScheduleDays] = useState<number[]>(existingStudent?.scheduleDays ?? []);
+  const [scheduleTimes, setScheduleTimes] = useState<Record<string, string>>(
+    existingStudent?.scheduleTimes ?? {}
+  );
+  const [editingTimeDay, setEditingTimeDay] = useState<number | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const scale = useSharedValue(1);
-  const submitAnimatedStyle = useAnimatedStyle(() => ({ transform: [{ scale: scale.value }] }));
+  const [viewerEmail, setViewerEmail] = useState(existingStudent?.viewerEmail ?? '');
+  const [sections, setSections] = useState<GrantSections>(DEFAULT_GRANT_SECTIONS);
+
+  useEffect(() => {
+    if (!isEditing || !id || !existingStudent?.viewerEmail) return;
+    let cancelled = false;
+    readViewerGrant(id)
+      .then((grant) => {
+        if (!cancelled && grant) setSections(grant.sections);
+      })
+      .catch((err) => console.warn('[student-form] grant read failed', err));
+    return () => {
+      cancelled = true;
+    };
+  }, [isEditing, id, existingStudent?.viewerEmail, readViewerGrant]);
 
   const parsedDays = Number(days);
   const parsedRate = Number(rate);
@@ -74,13 +100,22 @@ export default function StudentFormModal() {
     !Number.isNaN(parsedRate) &&
     parsedRate > 0;
 
+  const canShare = Boolean(user);
+  const trimmedViewerEmail = viewerEmail.trim();
+  const viewerEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedViewerEmail);
+  const previousViewerEmail = existingStudent?.viewerEmail ?? '';
+
   const handleSubmit = async () => {
     if (submitting) return;
+    if (canShare && trimmedViewerEmail && !viewerEmailValid) {
+      setError('Enter a valid email address to share this record with.');
+      return;
+    }
     if (!isValid) {
       setError(
         rateType === 'flatMonthly'
-          ? 'Fill in a name, subject, days per week (1–7), and a monthly rate above zero.'
-          : 'Fill in a name, subject, days per month (1–31), and a rate above zero.'
+          ? 'Fill in a name, subject, days per week (1–7), and a monthly fee above zero.'
+          : 'Fill in a name, subject, days per month (1–31), and a monthly fee above zero.'
       );
       return;
     }
@@ -95,15 +130,36 @@ export default function StudentFormModal() {
         daysPerWeek: rateType === 'flatMonthly' ? parsedDays : null,
         daysPerMonth: rateType === 'perClass' ? parsedDays : null,
         scheduleDays,
+        scheduleTimes,
       };
       if (isEditing && id) {
-        updateStudent(id, payload).catch(console.warn);
+        const viewerAccess = canShare
+          ? trimmedViewerEmail
+            ? { email: trimmedViewerEmail, sections }
+            : previousViewerEmail
+              ? null
+              : undefined
+          : undefined;
+        await updateStudent(id, payload, viewerAccess);
       } else {
-        addStudent(payload).catch(console.warn);
+        await addStudent(
+          payload,
+          canShare && trimmedViewerEmail ? { email: trimmedViewerEmail, sections } : undefined
+        );
       }
       router.back();
-    } catch {
-      setError('Something went wrong saving that — try again.');
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err ? String(err.code) : '';
+      setError(
+        code.includes('permission-denied')
+          ? 'Shared access was not saved. The cloud sharing rules need to be deployed.'
+          : code.includes('unavailable') || code.includes('network')
+            ? 'Shared access needs an internet connection. Reconnect and try again.'
+            : err instanceof Error
+              ? err.message
+              : 'Something went wrong saving that — try again.'
+      );
       setSubmitting(false);
     }
   };
@@ -114,408 +170,412 @@ export default function StudentFormModal() {
     setError(null);
   };
 
+  const handleScheduleDaysChange = (nextDays: number[]) => {
+    setScheduleDays(nextDays);
+    setScheduleTimes((prev) => {
+      const pruned: Record<string, string> = {};
+      nextDays.forEach((day) => {
+        const time = prev[String(day)];
+        if (time) pruned[String(day)] = time;
+      });
+      return pruned;
+    });
+  };
+
+  const toggleDay = (day: number) => {
+    if (scheduleDays.includes(day)) {
+      handleScheduleDaysChange(scheduleDays.filter((item) => item !== day));
+    } else {
+      handleScheduleDaysChange([...scheduleDays, day].sort((a, b) => a - b));
+    }
+  };
+
+  const handleTimeConfirm = (time: string) => {
+    if (editingTimeDay === null) return;
+    setScheduleTimes((prev) => ({ ...prev, [String(editingTimeDay)]: time }));
+    setEditingTimeDay(null);
+  };
+
+  const handleTimeClear = () => {
+    if (editingTimeDay === null) return;
+    setScheduleTimes((prev) => {
+      const next = { ...prev };
+      delete next[String(editingTimeDay)];
+      return next;
+    });
+    setEditingTimeDay(null);
+  };
+
   return (
-    <KeyboardAvoidingView style={{ flex: 1 }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <View style={styles.sheet}>
-        <View pointerEvents="none" style={[styles.glow, styles.glowPurple]} />
-        <View pointerEvents="none" style={[styles.glow, styles.glowBlue]} />
-        <BlurView intensity={Blur.card} tint="dark" style={StyleSheet.absoluteFill} />
-        <View style={[StyleSheet.absoluteFillObject, styles.sheetOverlay]} />
-
-        <View style={[styles.sheetContent, { paddingTop: insets.top > 0 ? Spacing.sm : Spacing.lg }]}>
-          <View style={styles.handle} />
-
-          <View style={styles.header}>
-            <View>
-              <Text style={styles.eyebrow}>{isEditing ? 'EDIT TUITION' : 'NEW TUITION'}</Text>
-              <Text style={styles.title}>{isEditing ? 'Edit student' : 'Add a student'}</Text>
-            </View>
-            <Pressable onPress={() => router.back()} hitSlop={12} style={styles.closeButton}>
-              <Ionicons name="close" size={20} color={Colors.textSecondary} />
-            </Pressable>
-          </View>
-
-          <ScrollView
-            style={{ flex: 1 }}
-            contentContainerStyle={styles.form}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            <Field label="STUDENT NAME">
-              <GlassInput
-                value={name}
-                onChangeText={setName}
-                placeholder="e.g. Priya Sharma"
-                autoCapitalize="words"
-                returnKeyType="next"
-              />
-            </Field>
-
-            <Field label="SUBJECT">
-              <GlassInput
-                value={subject}
-                onChangeText={setSubject}
-                placeholder="e.g. Mathematics"
-                autoCapitalize="words"
-                returnKeyType="next"
-              />
-              <View style={styles.suggestionRow}>
-                {SUBJECT_SUGGESTIONS.map((s) => (
-                  <Pressable key={s} onPress={() => setSubject(s)} style={styles.suggestionChip}>
-                    <Text style={styles.suggestionText}>{s}</Text>
-                  </Pressable>
-                ))}
-              </View>
-            </Field>
-
-            <Field label="PAYMENT STRUCTURE">
-              <View style={styles.toggleRow}>
-                <RateTypeOption
-                  active={rateType === 'flatMonthly'}
-                  label="Weekly Schedule"
-                  caption="Fixed pay, once a month"
-                  onPress={() => handleRateTypeChange('flatMonthly')}
-                />
-                <RateTypeOption
-                  active={rateType === 'perClass'}
-                  label="Monthly Schedule"
-                  caption="Paid per completed class"
-                  onPress={() => handleRateTypeChange('perClass')}
-                />
-              </View>
-            </Field>
-
-            <Animated.View key={rateType} entering={FadeIn.duration(200)} style={styles.rateFields}>
-              <Field label={rateType === 'flatMonthly' ? 'DAYS PER WEEK' : 'DAYS PER MONTH'}>
-                <GlassInput
-                  value={days}
-                  onChangeText={(text) => setDays(text.replace(/[^0-9]/g, ''))}
-                  placeholder={rateType === 'flatMonthly' ? 'e.g. 3' : 'e.g. 12'}
-                  keyboardType="number-pad"
-                  returnKeyType="next"
-                />
-              </Field>
-
-              <Field
-                label={
-                  rateType === 'flatMonthly'
-                    ? `MONTHLY RATE (${currencySymbol})`
-                    : `RATE PER CLASS (${currencySymbol})`
-                }
+    <KeyboardAvoidingView
+      style={styles.root}
+      behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? insets.top : 0}
+    >
+      <View style={[styles.container, { paddingTop: Math.max(insets.top, Spacing.md) }]}>
+        <View style={styles.handle} />
+        <View style={styles.headerWrap}>
+          <Header
+            title={isEditing ? 'Edit student' : 'Add student'}
+            subtitle={isEditing ? existingStudent?.name : 'Individual tuition'}
+            rightAction={
+              <Pressable
+                onPress={() => router.back()}
+                accessibilityRole="button"
+                accessibilityLabel="Close"
+                hitSlop={6}
+                style={({ pressed }) => [styles.closeBtn, pressed && styles.closeBtnPressed]}
               >
-                <GlassInput
-                  value={rate}
-                  onChangeText={(text) => setRate(text.replace(/[^0-9.]/g, ''))}
-                  placeholder="0"
-                  keyboardType="decimal-pad"
-                  returnKeyType="done"
-                />
-              </Field>
-            </Animated.View>
+                <Ionicons name="close" size={20} color={Colors.textPrimary} />
+              </Pressable>
+            }
+            style={styles.header}
+          />
+        </View>
 
-            <Field label="CLASS DAYS">
-              <WeekdayPicker value={scheduleDays} onChange={setScheduleDays} />
-              <Text style={styles.fieldCaption}>
-                Optional — powers the &quot;Today&apos;s Classes&quot; list on your dashboard.
-              </Text>
-            </Field>
+        <ScrollView
+          style={styles.scroll}
+          contentContainerStyle={styles.form}
+          keyboardShouldPersistTaps="handled"
+          keyboardDismissMode={Platform.OS === 'ios' ? 'interactive' : 'on-drag'}
+          showsVerticalScrollIndicator={false}
+        >
+          <Input
+            label="Student name"
+            value={name}
+            onChangeText={setName}
+            placeholder="e.g. Priya Sharma"
+            autoCapitalize="words"
+            returnKeyType="next"
+          />
 
-            {error && <Text style={styles.errorText}>{error}</Text>}
-          </ScrollView>
-
-          <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, Spacing.md) }]}>
-            <AnimatedPressable
-              onPress={handleSubmit}
-              onPressIn={() => {
-                scale.value = withSpring(0.97, { damping: 15, stiffness: 220 });
-              }}
-              onPressOut={() => {
-                scale.value = withSpring(1, { damping: 12, stiffness: 200 });
-              }}
-              style={[styles.submitButton, submitAnimatedStyle, !isValid && styles.submitDisabled]}
-            >
-              <LinearGradient
-                colors={[Colors.primary, Colors.secondary]}
-                start={{ x: 0, y: 0 }}
-                end={{ x: 1, y: 0 }}
-                style={StyleSheet.absoluteFillObject}
-              />
-              <Text style={styles.submitText}>
-                {submitting ? 'Saving…' : isEditing ? 'Save Changes' : 'Add Student'}
-              </Text>
-            </AnimatedPressable>
+          <View>
+            <Input
+              label="Subject"
+              value={subject}
+              onChangeText={setSubject}
+              placeholder="e.g. Mathematics"
+              autoCapitalize="words"
+              returnKeyType="next"
+            />
+            <View style={styles.suggestions}>
+              {SUBJECT_SUGGESTIONS.map((item) => {
+                const selected = subject === item;
+                return (
+                  <Pressable
+                    key={item}
+                    onPress={() => setSubject(item)}
+                    style={[styles.chip, selected && styles.chipSelected]}
+                  >
+                    <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
+                      {item}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
           </View>
+
+          <View>
+            <Text style={styles.fieldLabel}>Payment structure</Text>
+            <SegmentedControl
+              options={RATE_TYPE_OPTIONS}
+              value={rateType}
+              onChange={handleRateTypeChange}
+            />
+            <Text style={styles.helper}>
+              {rateType === 'flatMonthly'
+                ? 'Fixed days each week, capped at the monthly fee.'
+                : 'Fixed number of classes per month, paid monthly.'}
+            </Text>
+          </View>
+
+          <View style={styles.twoCol}>
+            <Input
+              label={rateType === 'flatMonthly' ? 'Days per week' : 'Days per month'}
+              value={days}
+              onChangeText={(text) => setDays(text.replace(/[^0-9]/g, ''))}
+              placeholder={rateType === 'flatMonthly' ? 'e.g. 3' : 'e.g. 12'}
+              keyboardType="number-pad"
+              returnKeyType="next"
+              containerStyle={styles.flex}
+            />
+            <Input
+              label={`Monthly fee (${currencySymbol})`}
+              value={rate}
+              onChangeText={(text) => setRate(text.replace(/[^0-9.]/g, ''))}
+              placeholder="0"
+              keyboardType="decimal-pad"
+              returnKeyType="done"
+              containerStyle={styles.flex}
+            />
+          </View>
+
+          <View>
+            <SectionHeader title="Class days" style={styles.sectionTight} />
+            <View style={styles.weekdays}>
+              {WEEKDAY_LABELS.map((label, day) => {
+                const selected = scheduleDays.includes(day);
+                return (
+                  <Pressable
+                    key={day}
+                    onPress={() => toggleDay(day)}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected }}
+                    style={[styles.weekdayBtn, selected && styles.weekdayBtnSelected]}
+                  >
+                    <Text style={[styles.weekdayText, selected && styles.weekdayTextSelected]}>
+                      {label}
+                    </Text>
+                  </Pressable>
+                );
+              })}
+            </View>
+            <Text style={styles.helper}>
+              Optional — powers Today&apos;s classes on the dashboard. Tap a day below to set a time.
+            </Text>
+
+            {scheduleDays.length > 0 ? (
+              <Card padded={false} style={styles.timeCard}>
+                {[...scheduleDays]
+                  .sort((a, b) => a - b)
+                  .map((day, index, arr) => {
+                    const time = scheduleTimes[String(day)];
+                    return (
+                      <ListRow
+                        key={day}
+                        title={WEEKDAY_FULL_NAMES[day]}
+                        meta={time ? formatTimeLabel(time) : 'Set time'}
+                        showChevron
+                        divider={index < arr.length - 1}
+                        onPress={() => setEditingTimeDay(day)}
+                      />
+                    );
+                  })}
+              </Card>
+            ) : null}
+          </View>
+
+          {canShare ? (
+            <View>
+              <SectionHeader title="Shared access" style={styles.sectionTight} />
+              <Input
+                label="Viewer email"
+                value={viewerEmail}
+                onChangeText={setViewerEmail}
+                placeholder="student@example.com"
+                autoCapitalize="none"
+                keyboardType="email-address"
+                returnKeyType="done"
+                helperText="Visible once they sign up and verify this email. Leave blank to stop sharing."
+              />
+              {trimmedViewerEmail.length > 0 ? (
+                <Card padded={false} style={styles.switchCard}>
+                  {(['attendance', 'payments', 'reports'] as const).map((key, index) => (
+                    <View
+                      key={key}
+                      style={[styles.switchRow, index < 2 && styles.switchDivider]}
+                    >
+                      <Text style={styles.switchLabel}>
+                        {key[0].toUpperCase() + key.slice(1)}
+                      </Text>
+                      <Switch
+                        value={sections[key]}
+                        onValueChange={(next) =>
+                          setSections((prev) => ({ ...prev, [key]: next }))
+                        }
+                        trackColor={{ false: Colors.surfaceElevated, true: Colors.primarySurface }}
+                        thumbColor={sections[key] ? Colors.primary : Colors.textTertiary}
+                      />
+                    </View>
+                  ))}
+                </Card>
+              ) : null}
+            </View>
+          ) : (
+            <Text style={styles.helper}>
+              Sign in to share this record with a parent, guardian, or student.
+            </Text>
+          )}
+
+          {error ? <Text style={styles.errorText}>{error}</Text> : null}
+        </ScrollView>
+
+        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, Spacing.lg) }]}>
+          <Button
+            title={submitting ? 'Saving…' : isEditing ? 'Save changes' : 'Add student'}
+            onPress={handleSubmit}
+            loading={submitting}
+            disabled={!isValid && !submitting}
+          />
         </View>
       </View>
+
+      {editingTimeDay !== null ? (
+        <TimeWheelSheet
+          visible
+          dayLabel={WEEKDAY_FULL_NAMES[editingTimeDay]}
+          value={scheduleTimes[String(editingTimeDay)] ?? null}
+          onConfirm={handleTimeConfirm}
+          onClear={handleTimeClear}
+          onCancel={() => setEditingTimeDay(null)}
+        />
+      ) : null}
     </KeyboardAvoidingView>
   );
 }
 
-function Field({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <View style={styles.field}>
-      <Text style={styles.fieldLabel}>{label}</Text>
-      {children}
-    </View>
-  );
-}
-
-function RateTypeOption({
-  active,
-  label,
-  caption,
-  onPress,
-}: {
-  active: boolean;
-  label: string;
-  caption: string;
-  onPress: () => void;
-}) {
-  return (
-    <Pressable onPress={onPress} style={[styles.toggleOption, active && styles.toggleOptionActive]}>
-      {active && (
-        <LinearGradient
-          colors={[Colors.primary, Colors.secondary]}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={StyleSheet.absoluteFillObject}
-        />
-      )}
-      <Text style={[styles.toggleLabel, active && styles.toggleLabelActive]}>{label}</Text>
-      <Text style={[styles.toggleCaption, active && styles.toggleCaptionActive]}>{caption}</Text>
-    </Pressable>
-  );
-}
-
-function WeekdayPicker({
-  value,
-  onChange,
-}: {
-  value: number[];
-  onChange: (days: number[]) => void;
-}) {
-  const toggleDay = (day: number) => {
-    if (value.includes(day)) {
-      onChange(value.filter((d) => d !== day));
-    } else {
-      onChange([...value, day].sort());
-    }
-  };
-
-  return (
-    <View style={styles.weekdayRow}>
-      {WEEKDAY_LABELS.map((label, day) => {
-        const active = value.includes(day);
-        return (
-          <Pressable
-            key={day}
-            onPress={() => toggleDay(day)}
-            style={[styles.weekdayChip, active && styles.weekdayChipActive]}
-          >
-            <Text style={[styles.weekdayChipText, active && styles.weekdayChipTextActive]}>{label}</Text>
-          </Pressable>
-        );
-      })}
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
-  sheet: {
+  root: {
     flex: 1,
-    borderTopLeftRadius: Radius.xl,
-    borderTopRightRadius: Radius.xl,
-    overflow: 'hidden',
-    borderWidth: 1,
-    borderColor: Colors.border,
-    borderTopColor: Colors.borderLight,
+    backgroundColor: Colors.background,
   },
-  sheetOverlay: {
-    backgroundColor: Colors.surface,
-  },
-  sheetContent: {
+  container: {
     flex: 1,
-  },
-  glow: {
-    position: 'absolute',
-    width: 240,
-    height: 240,
-    borderRadius: 120,
-    opacity: 0.2,
-  },
-  glowPurple: {
-    backgroundColor: Colors.primary,
-    top: -50,
-    right: -60,
-  },
-  glowBlue: {
-    backgroundColor: Colors.secondary,
-    top: 100,
-    left: -80,
   },
   handle: {
-    width: 40,
+    width: 36,
     height: 4,
-    borderRadius: 2,
-    backgroundColor: Colors.borderLight,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.border,
     alignSelf: 'center',
-    marginBottom: Spacing.lg,
+    marginBottom: Spacing.md,
+  },
+  headerWrap: {
+    paddingHorizontal: Spacing.page,
   },
   header: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    paddingHorizontal: Spacing.lg,
-    marginBottom: Spacing.lg,
+    marginBottom: Spacing.md,
   },
-  eyebrow: {
-    color: Colors.primary,
-    fontSize: 12,
-    fontFamily: Fonts.semibold,
-    letterSpacing: 1.4,
-    marginBottom: 4,
-  },
-  title: {
-    color: Colors.textPrimary,
-    fontSize: 22,
-    fontFamily: Fonts.displayBold,
-  },
-  closeButton: {
-    width: 32,
-    height: 32,
-    borderRadius: 16,
+  closeBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: Radius.md,
     backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.border,
     alignItems: 'center',
     justifyContent: 'center',
+  },
+  closeBtnPressed: {
+    backgroundColor: Colors.surfaceElevated,
+  },
+  scroll: {
+    flex: 1,
   },
   form: {
-    paddingHorizontal: Spacing.lg,
-    paddingBottom: Spacing.lg,
-    gap: Spacing.lg,
+    paddingHorizontal: Spacing.page,
+    paddingTop: Spacing.sm,
+    paddingBottom: Spacing.xxl,
+    gap: Spacing.xl,
   },
-  field: {
-    gap: 8,
+  flex: {
+    flex: 1,
+  },
+  twoCol: {
+    flexDirection: 'row',
+    gap: Spacing.md,
   },
   fieldLabel: {
-    color: Colors.textMuted,
-    fontSize: 11,
-    fontFamily: Fonts.semibold,
-    letterSpacing: 0.8,
-  },
-  fieldCaption: {
-    color: Colors.textMuted,
-    fontSize: 11,
-    fontFamily: Fonts.regular,
-    marginTop: 6,
-  },
-  weekdayRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-  },
-  weekdayChip: {
-    width: 38,
-    height: 38,
-    borderRadius: 19,
-    backgroundColor: Colors.surface,
-    borderWidth: 1,
-    borderColor: Colors.border,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  weekdayChipActive: {
-    backgroundColor: Colors.primary,
-    borderColor: Colors.primary,
-  },
-  weekdayChipText: {
-    color: Colors.textSecondary,
-    fontFamily: Fonts.semibold,
+    fontFamily: Fonts.medium,
     fontSize: 13,
+    lineHeight: 18,
+    color: Colors.textSecondary,
+    marginBottom: Spacing.xs + 2,
   },
-  weekdayChipTextActive: {
-    color: Colors.textPrimary,
+  helper: {
+    ...Typography.micro,
+    marginTop: Spacing.sm,
   },
-  suggestionRow: {
+  suggestions: {
     flexDirection: 'row',
     flexWrap: 'wrap',
-    gap: 8,
-    marginTop: 2,
+    gap: Spacing.sm,
+    marginTop: Spacing.sm,
   },
-  suggestionChip: {
-    paddingHorizontal: 12,
-    paddingVertical: 6,
+  chip: {
+    paddingHorizontal: Spacing.md,
+    paddingVertical: Spacing.xs + 2,
     borderRadius: Radius.full,
     backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.border,
   },
-  suggestionText: {
-    color: Colors.textSecondary,
-    fontSize: 12,
-    fontFamily: Fonts.medium,
+  chipSelected: {
+    backgroundColor: Colors.primarySurface,
+    borderColor: Colors.primary,
   },
-  toggleRow: {
+  chipText: {
+    fontFamily: Fonts.medium,
+    fontSize: 12,
+    lineHeight: 16,
+    color: Colors.textSecondary,
+  },
+  chipTextSelected: {
+    color: Colors.primary,
+  },
+  sectionTight: {
+    marginBottom: Spacing.sm,
+  },
+  weekdays: {
     flexDirection: 'row',
     gap: Spacing.sm,
   },
-  toggleOption: {
+  weekdayBtn: {
     flex: 1,
-    borderRadius: Radius.md,
+    height: 40,
+    borderRadius: Radius.sm,
+    backgroundColor: Colors.surface,
     borderWidth: 1,
     borderColor: Colors.border,
-    backgroundColor: Colors.surface,
-    paddingVertical: 12,
-    paddingHorizontal: 10,
-    overflow: 'hidden',
-  },
-  toggleOptionActive: {
-    borderColor: 'transparent',
-  },
-  toggleLabel: {
-    color: Colors.textPrimary,
-    fontFamily: Fonts.semibold,
-    fontSize: 13,
-    marginBottom: 2,
-  },
-  toggleLabelActive: {
-    color: Colors.textPrimary,
-  },
-  toggleCaption: {
-    color: Colors.textMuted,
-    fontFamily: Fonts.regular,
-    fontSize: 11,
-  },
-  toggleCaptionActive: {
-    color: 'rgba(255,255,255,0.85)',
-  },
-  rateFields: {
-    gap: Spacing.lg,
-  },
-  errorText: {
-    color: Colors.danger,
-    fontSize: 13,
-    fontFamily: Fonts.medium,
-  },
-  footer: {
-    paddingHorizontal: Spacing.lg,
-    paddingTop: Spacing.md,
-    borderTopWidth: 1,
-    borderTopColor: Colors.border,
-  },
-  submitButton: {
-    height: 54,
-    borderRadius: Radius.md,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
   },
-  submitDisabled: {
-    opacity: 0.5,
+  weekdayBtnSelected: {
+    backgroundColor: Colors.primarySurface,
+    borderColor: Colors.primary,
   },
-  submitText: {
-    color: Colors.textPrimary,
+  weekdayText: {
+    fontFamily: Fonts.medium,
+    fontSize: 13,
+    color: Colors.textSecondary,
+  },
+  weekdayTextSelected: {
+    color: Colors.primary,
     fontFamily: Fonts.semibold,
-    fontSize: 16,
+  },
+  timeCard: {
+    marginTop: Spacing.md,
+  },
+  switchCard: {
+    marginTop: Spacing.md,
+  },
+  switchRow: {
+    minHeight: 48,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: Spacing.lg,
+  },
+  switchDivider: {
+    borderBottomWidth: 1,
+    borderBottomColor: Colors.borderSubtle,
+  },
+  switchLabel: {
+    ...Typography.bodyMedium,
+    fontSize: 14,
+  },
+  errorText: {
+    fontFamily: Fonts.regular,
+    fontSize: 13,
+    lineHeight: 18,
+    color: Colors.statusTeacherCancelled,
+  },
+  footer: {
+    paddingHorizontal: Spacing.page,
+    paddingTop: Spacing.md,
+    borderTopWidth: 1,
+    borderTopColor: Colors.borderSubtle,
+    backgroundColor: Colors.background,
   },
 });

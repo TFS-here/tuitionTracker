@@ -1,0 +1,208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TuitionTracker — Icon Concepts</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #0B1120; --bg-alt: #0F172A;
+    --text: #F8FAFC; --text-2: #94A3B8; --text-3: #64748B;
+    --purple: #A855F7; --blue: #38BDF8;
+    --border: rgba(255,255,255,0.10);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: var(--bg); color: var(--text);
+    font-family: 'Inter', sans-serif;
+    padding: 64px 48px 96px;
+    min-height: 100vh;
+  }
+  .eyebrow {
+    font-size: 12px; letter-spacing: 0.18em; text-transform: uppercase;
+    color: var(--text-3); margin-bottom: 12px;
+  }
+  h1 {
+    font-family: 'Space Grotesk', sans-serif; font-weight: 700;
+    font-size: 34px; margin-bottom: 6px;
+  }
+  .sub { color: var(--text-2); font-size: 15px; margin-bottom: 56px; max-width: 560px; }
+  .concept {
+    display: grid; grid-template-columns: 300px 1fr; gap: 48px;
+    align-items: center; padding: 44px 0;
+    border-top: 1px solid var(--border);
+  }
+  .hero { width: 300px; height: 300px; border-radius: 22.5%; overflow: hidden;
+    box-shadow: 0 24px 64px rgba(0,0,0,0.5); }
+  .hero svg { display: block; width: 100%; height: 100%; }
+  .meta h2 {
+    font-family: 'Space Grotesk', sans-serif; font-weight: 700; font-size: 22px;
+    margin-bottom: 4px;
+  }
+  .meta .tag {
+    display: inline-block; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase;
+    color: var(--blue); margin-bottom: 14px;
+  }
+  .meta p { color: var(--text-2); font-size: 14.5px; line-height: 1.65; max-width: 520px; margin-bottom: 26px; }
+  .sizes { display: flex; align-items: flex-end; gap: 28px; }
+  .size { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+  .size span { font-size: 11px; color: var(--text-3); }
+  .chip { overflow: hidden; border-radius: 22.5%; }
+  .chip svg { display: block; width: 100%; height: 100%; }
+  .s96  { width: 96px;  height: 96px; }
+  .s48  { width: 48px;  height: 48px; }
+  .s96 .chip, .s96.chip { width: 96px; height: 96px; }
+  @media (max-width: 760px) {
+    .concept { grid-template-columns: 1fr; }
+    body { padding: 40px 24px 64px; }
+  }
+</style>
+</head>
+<body>
+
+<div class="eyebrow">TuitionTracker · Brand</div>
+<h1>Icon concepts</h1>
+<p class="sub">Three directions, each derived from the app itself — sessions counted, attendance marked, the name. Same palette as the product: navy glass, electric blue → neon purple.</p>
+
+<!-- ============ CONCEPT A : TALLY ============ -->
+<section class="concept">
+  <div class="hero">
+    <svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="bgA" cx="50%" cy="36%" r="80%">
+          <stop offset="0%" stop-color="#16213F"/>
+          <stop offset="100%" stop-color="#0B1120"/>
+        </radialGradient>
+        <linearGradient id="accA" x1="0%" y1="100%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#38BDF8"/>
+          <stop offset="100%" stop-color="#A855F7"/>
+        </linearGradient>
+        <filter id="softA" x="-80%" y="-80%" width="260%" height="260%">
+          <feGaussianBlur stdDeviation="70"/>
+        </filter>
+        <filter id="glowA" x="-60%" y="-60%" width="220%" height="220%">
+          <feGaussianBlur stdDeviation="26"/>
+        </filter>
+      </defs>
+      <rect width="1024" height="1024" fill="url(#bgA)"/>
+      <circle cx="120" cy="110" r="300" fill="#38BDF8" opacity="0.13" filter="url(#softA)"/>
+      <circle cx="920" cy="930" r="320" fill="#A855F7" opacity="0.13" filter="url(#softA)"/>
+      <g stroke="#E2E8F0" stroke-width="58" stroke-linecap="round" opacity="0.92">
+        <line x1="347" y1="326" x2="347" y2="700"/>
+        <line x1="457" y1="326" x2="457" y2="700"/>
+        <line x1="567" y1="326" x2="567" y2="700"/>
+        <line x1="677" y1="326" x2="677" y2="700"/>
+      </g>
+      <line x1="286" y1="664" x2="738" y2="360" stroke="url(#accA)" stroke-width="70" stroke-linecap="round" filter="url(#glowA)" opacity="0.8"/>
+      <line x1="286" y1="664" x2="738" y2="360" stroke="url(#accA)" stroke-width="66" stroke-linecap="round"/>
+    </svg>
+  </div>
+  <div class="meta">
+    <h2>A — The Tally</h2>
+    <div class="tag">Sessions counted</div>
+    <p>Four chalk strokes, and the fifth — the one that completes the count — cuts through in the brand gradient. It's what tutoring has always been: marks on a page, sessions counted, month closed. No other app icon looks like this.</p>
+    <div class="sizes">
+      <div class="size"><div class="chip" style="width:96px;height:96px"><svg viewBox="0 0 1024 1024"><use href="#A-all"/><rect width="1024" height="1024" fill="url(#bgA)"/><circle cx="120" cy="110" r="300" fill="#38BDF8" opacity="0.13" filter="url(#softA)"/><circle cx="920" cy="930" r="320" fill="#A855F7" opacity="0.13" filter="url(#softA)"/><g stroke="#E2E8F0" stroke-width="58" stroke-linecap="round" opacity="0.92"><line x1="347" y1="326" x2="347" y2="700"/><line x1="457" y1="326" x2="457" y2="700"/><line x1="567" y1="326" x2="567" y2="700"/><line x1="677" y1="326" x2="677" y2="700"/></g><line x1="286" y1="664" x2="738" y2="360" stroke="url(#accA)" stroke-width="66" stroke-linecap="round"/></svg></div><span>96 px</span></div>
+      <div class="size"><div class="chip" style="width:48px;height:48px"><svg viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="url(#bgA)"/><g stroke="#E2E8F0" stroke-width="58" stroke-linecap="round" opacity="0.92"><line x1="347" y1="326" x2="347" y2="700"/><line x1="457" y1="326" x2="457" y2="700"/><line x1="567" y1="326" x2="567" y2="700"/><line x1="677" y1="326" x2="677" y2="700"/></g><line x1="286" y1="664" x2="738" y2="360" stroke="url(#accA)" stroke-width="66" stroke-linecap="round"/></svg></div><span>48 px</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CONCEPT B : ATTENDANCE GRID ============ -->
+<section class="concept">
+  <div class="hero">
+    <svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="bgB" cx="50%" cy="36%" r="80%">
+          <stop offset="0%" stop-color="#16213F"/>
+          <stop offset="100%" stop-color="#0B1120"/>
+        </radialGradient>
+        <filter id="softB" x="-80%" y="-80%" width="260%" height="260%">
+          <feGaussianBlur stdDeviation="70"/>
+        </filter>
+        <filter id="glowB" x="-60%" y="-60%" width="220%" height="220%">
+          <feGaussianBlur stdDeviation="30"/>
+        </filter>
+      </defs>
+      <rect width="1024" height="1024" fill="url(#bgB)"/>
+      <circle cx="120" cy="110" r="300" fill="#38BDF8" opacity="0.11" filter="url(#softB)"/>
+      <circle cx="920" cy="930" r="320" fill="#A855F7" opacity="0.11" filter="url(#softB)"/>
+      <!-- dim cells -->
+      <g fill="rgba(255,255,255,0.055)" stroke="rgba(255,255,255,0.11)" stroke-width="3">
+        <rect x="168" y="168" width="200" height="200" rx="48"/>
+        <rect x="412" y="168" width="200" height="200" rx="48"/>
+        <rect x="168" y="412" width="200" height="200" rx="48"/>
+        <rect x="656" y="412" width="200" height="200" rx="48"/>
+        <rect x="412" y="656" width="200" height="200" rx="48"/>
+        <rect x="656" y="656" width="200" height="200" rx="48"/>
+      </g>
+      <!-- lit: past sessions -->
+      <rect x="168" y="656" width="200" height="200" rx="48" fill="#38BDF8" opacity="0.45"/>
+      <rect x="656" y="168" width="200" height="200" rx="48" fill="#38BDF8" opacity="0.9"/>
+      <!-- today: purple, glowing, checked -->
+      <rect x="412" y="412" width="200" height="200" rx="48" fill="#A855F7" filter="url(#glowB)" opacity="0.85"/>
+      <rect x="412" y="412" width="200" height="200" rx="48" fill="#A855F7"/>
+      <polyline points="462,512 500,552 566,472" fill="none" stroke="#F8FAFC" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+  </div>
+  <div class="meta">
+    <h2>B — The Grid</h2>
+    <div class="tag">Attendance marked</div>
+    <p>The app's calendar, abstracted to nine glass cells. Sessions light up along the diagonal — past ones blue, today neon purple with the taught-check. It's literally your attendance screen, miniaturized.</p>
+    <div class="sizes">
+      <div class="size"><div class="chip" style="width:96px;height:96px"><svg viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="url(#bgB)"/><g fill="rgba(255,255,255,0.055)" stroke="rgba(255,255,255,0.11)" stroke-width="3"><rect x="168" y="168" width="200" height="200" rx="48"/><rect x="412" y="168" width="200" height="200" rx="48"/><rect x="168" y="412" width="200" height="200" rx="48"/><rect x="656" y="412" width="200" height="200" rx="48"/><rect x="412" y="656" width="200" height="200" rx="48"/><rect x="656" y="656" width="200" height="200" rx="48"/></g><rect x="168" y="656" width="200" height="200" rx="48" fill="#38BDF8" opacity="0.45"/><rect x="656" y="168" width="200" height="200" rx="48" fill="#38BDF8" opacity="0.9"/><rect x="412" y="412" width="200" height="200" rx="48" fill="#A855F7"/><polyline points="462,512 500,552 566,472" fill="none" stroke="#F8FAFC" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span>96 px</span></div>
+      <div class="size"><div class="chip" style="width:48px;height:48px"><svg viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="url(#bgB)"/><g fill="rgba(255,255,255,0.055)" stroke="rgba(255,255,255,0.11)" stroke-width="3"><rect x="168" y="168" width="200" height="200" rx="48"/><rect x="412" y="168" width="200" height="200" rx="48"/><rect x="168" y="412" width="200" height="200" rx="48"/><rect x="656" y="412" width="200" height="200" rx="48"/><rect x="412" y="656" width="200" height="200" rx="48"/><rect x="656" y="656" width="200" height="200" rx="48"/></g><rect x="168" y="656" width="200" height="200" rx="48" fill="#38BDF8" opacity="0.45"/><rect x="656" y="168" width="200" height="200" rx="48" fill="#38BDF8" opacity="0.9"/><rect x="412" y="412" width="200" height="200" rx="48" fill="#A855F7"/><polyline points="462,512 500,552 566,472" fill="none" stroke="#F8FAFC" stroke-width="26" stroke-linecap="round" stroke-linejoin="round"/></svg></div><span>48 px</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ CONCEPT C : TT MONOGRAM ============ -->
+<section class="concept">
+  <div class="hero">
+    <svg viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <radialGradient id="bgC" cx="50%" cy="36%" r="80%">
+          <stop offset="0%" stop-color="#16213F"/>
+          <stop offset="100%" stop-color="#0B1120"/>
+        </radialGradient>
+        <linearGradient id="accC" x1="0%" y1="0%" x2="100%" y2="0%">
+          <stop offset="0%" stop-color="#38BDF8"/>
+          <stop offset="100%" stop-color="#A855F7"/>
+        </linearGradient>
+        <filter id="softC" x="-80%" y="-80%" width="260%" height="260%">
+          <feGaussianBlur stdDeviation="70"/>
+        </filter>
+        <filter id="glowC" x="-60%" y="-60%" width="220%" height="220%">
+          <feGaussianBlur stdDeviation="28"/>
+        </filter>
+      </defs>
+      <rect width="1024" height="1024" fill="url(#bgC)"/>
+      <circle cx="120" cy="110" r="300" fill="#38BDF8" opacity="0.12" filter="url(#softC)"/>
+      <circle cx="920" cy="930" r="320" fill="#A855F7" opacity="0.12" filter="url(#softC)"/>
+      <!-- stems (glow) -->
+      <g filter="url(#glowC)" opacity="0.7">
+        <rect x="326" y="352" width="92" height="380" rx="46" fill="#38BDF8"/>
+        <rect x="606" y="352" width="92" height="380" rx="46" fill="#A855F7"/>
+      </g>
+      <!-- stems -->
+      <rect x="326" y="352" width="92" height="380" rx="46" fill="#38BDF8"/>
+      <rect x="606" y="352" width="92" height="380" rx="46" fill="#A855F7"/>
+      <!-- shared crossbar -->
+      <rect x="232" y="298" width="560" height="92" rx="46" fill="url(#accC)"/>
+    </svg>
+  </div>
+  <div class="meta">
+    <h2>C — The Monogram</h2>
+    <div class="tag">TT · π</div>
+    <p>Two T-stems sharing one crossbar — TuitionTracker's initials fused into a single mark. Blue stem, purple stem, the gradient bridging them. And it quietly reads as π: a wink only your math students will catch.</p>
+    <div class="sizes">
+      <div class="size"><div class="chip" style="width:96px;height:96px"><svg viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="url(#bgC)"/><rect x="326" y="352" width="92" height="380" rx="46" fill="#38BDF8"/><rect x="606" y="352" width="92" height="380" rx="46" fill="#A855F7"/><rect x="232" y="298" width="560" height="92" rx="46" fill="url(#accC)"/></svg></div><span>96 px</span></div>
+      <div class="size"><div class="chip" style="width:48px;height:48px"><svg viewBox="0 0 1024 1024"><rect width="1024" height="1024" fill="url(#bgC)"/><rect x="326" y="352" width="92" height="380" rx="46" fill="#38BDF8"/><rect x="606" y="352" width="92" height="380" rx="46" fill="#A855F7"/><rect x="232" y="298" width="560" height="92" rx="46" fill="url(#accC)"/></svg></div><span>48 px</span></div>
+    </div>
+  </div>
+</section>
+
+</body>
+</html>

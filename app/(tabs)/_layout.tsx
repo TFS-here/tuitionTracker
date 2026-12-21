@@ -1,13 +1,40 @@
 import React from 'react';
-import { StyleSheet } from 'react-native';
+import { ColorValue, StyleSheet, View } from 'react-native';
 import { Tabs } from 'expo-router';
-import { BlurView } from 'expo-blur';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Blur, Colors, Fonts } from '../../constants/theme';
+import { Colors, Fonts, Radius } from '../../constants/theme';
+
+function iconColor(color: ColorValue) {
+  return typeof color === 'number' || color == null ? undefined : color;
+}
+
+function TabIcon({
+  focused,
+  activeName,
+  inactiveName,
+  color,
+}: {
+  focused: boolean;
+  activeName: React.ComponentProps<typeof Ionicons>['name'];
+  inactiveName: React.ComponentProps<typeof Ionicons>['name'];
+  color: ColorValue;
+}) {
+  return (
+    <View style={styles.iconWrap}>
+      {focused ? <View style={styles.activeIndicator} /> : null}
+      <Ionicons
+        name={focused ? activeName : inactiveName}
+        size={20}
+        color={iconColor(color)}
+      />
+    </View>
+  );
+}
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
+  const bottomInset = Math.max(insets.bottom, 8);
 
   return (
     <Tabs
@@ -15,15 +42,16 @@ export default function TabsLayout() {
         headerShown: false,
         tabBarShowLabel: true,
         tabBarActiveTintColor: Colors.primary,
-        tabBarInactiveTintColor: Colors.textMuted,
+        tabBarInactiveTintColor: Colors.textTertiary,
         tabBarLabelStyle: styles.label,
+        tabBarItemStyle: styles.item,
         tabBarStyle: [
           styles.tabBar,
-          { height: 60 + insets.bottom, paddingBottom: insets.bottom > 0 ? insets.bottom : 12 },
+          {
+            height: 60 + bottomInset,
+            paddingBottom: bottomInset,
+          },
         ],
-        tabBarBackground: () => (
-          <BlurView intensity={Blur.tabBar} tint="dark" style={StyleSheet.absoluteFill} />
-        ),
       }}
     >
       <Tabs.Screen
@@ -31,7 +59,12 @@ export default function TabsLayout() {
         options={{
           title: 'Dashboard',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'grid' : 'grid-outline'} size={22} color={color} />
+            <TabIcon
+              focused={focused}
+              activeName="grid"
+              inactiveName="grid-outline"
+              color={color}
+            />
           ),
         }}
       />
@@ -40,7 +73,12 @@ export default function TabsLayout() {
         options={{
           title: 'Students',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'people' : 'people-outline'} size={22} color={color} />
+            <TabIcon
+              focused={focused}
+              activeName="people"
+              inactiveName="people-outline"
+              color={color}
+            />
           ),
         }}
       />
@@ -49,7 +87,12 @@ export default function TabsLayout() {
         options={{
           title: 'Profile',
           tabBarIcon: ({ color, focused }) => (
-            <Ionicons name={focused ? 'person-circle' : 'person-circle-outline'} size={22} color={color} />
+            <TabIcon
+              focused={focused}
+              activeName="person"
+              inactiveName="person-outline"
+              color={color}
+            />
           ),
         }}
       />
@@ -59,21 +102,34 @@ export default function TabsLayout() {
 
 const styles = StyleSheet.create({
   tabBar: {
-    position: 'absolute',
-    left: 16,
-    right: 16,
-    bottom: 16,
-    borderRadius: 24,
-    borderTopWidth: 0,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.10)',
-    backgroundColor: 'transparent',
+    backgroundColor: '#181613',
+    borderTopWidth: 1,
+    borderTopColor: Colors.border,
+    borderTopLeftRadius: Radius.lg,
+    borderTopRightRadius: Radius.lg,
+    paddingTop: 4,
     elevation: 0,
-    overflow: 'hidden',
+  },
+  item: {
+    paddingTop: 2,
+  },
+  iconWrap: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: 36,
+    height: 28,
+  },
+  activeIndicator: {
+    position: 'absolute',
+    top: -7,
+    width: 22,
+    height: 2,
+    borderRadius: Radius.full,
+    backgroundColor: Colors.primary,
   },
   label: {
     fontSize: 11,
-    fontFamily: Fonts.semibold,
-    marginBottom: 4,
+    lineHeight: 14,
+    fontFamily: Fonts.medium,
   },
 });
